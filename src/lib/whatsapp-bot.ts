@@ -358,11 +358,50 @@ const atendimentosHumanosCache = new Map<string, {
   expiraEm: number;
 }>();
 
-// Helper para reativação antecipada manual da IA durante atendimento humano
-function ehComandoReativarBot(texto: string): boolean {
-  const t = (texto || "").trim().toLowerCase();
+// Helper para reativação antecipada da IA (comandos, saudações, avisos de atraso e recados)
+export function ehComandoReativarBot(texto: string): boolean {
+  const t = (texto || "").trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   if (!t) return false;
-  return t === "/ia" || t === "/retomar" || t === "/liberar" || t === "#ativar" || t === "#reativar";
+
+  // 1. Comandos explícitos de reativação
+  if (t === "/ia" || t === "/retomar" || t === "/liberar" || t === "#ativar" || t === "#reativar" || t === "#menu" || t === "#iniciar") {
+    return true;
+  }
+
+  // 2. Saudações comuns do dia a dia (reativam a Elaine.IA automaticamente)
+  if (
+    t.startsWith("oi") ||
+    t.startsWith("ola") ||
+    t.startsWith("opa") ||
+    t.startsWith("salve") ||
+    t.startsWith("bom dia") ||
+    t.startsWith("boa tarde") ||
+    t.startsWith("boa noite") ||
+    t.startsWith("e ai") ||
+    t.startsWith("fala")
+  ) {
+    return true;
+  }
+
+  // 3. Avisos de atraso, chegada, dúvidas de horário ou pedidos para falar com barbeiros
+  if (
+    t.includes("atras") ||
+    t.includes("cheg") ||
+    t.includes("imprevisto") ||
+    t.includes("falar com") ||
+    t.includes("avisa") ||
+    t.includes("avise") ||
+    t.includes("marqu") ||
+    t.includes("agend") ||
+    t.includes("horario") ||
+    t.includes("vaga") ||
+    t.includes("cort") ||
+    t.includes("barba")
+  ) {
+    return true;
+  }
+
+  return false;
 }
 
 // Normaliza o remoteJid do WhatsApp/Baileys removendo sufixos de dispositivo (:1, :2) e padronizando @s.whatsapp.net
@@ -1774,11 +1813,11 @@ export async function iniciarWhatsAppBot() {
             continue;
           }
 
-          // 3. SE O CLIENTE ENVIAR SAUDAÇÃO OU COMANDO DE REATIVAÇÃO, REATIVA O ROBÔ IMEDIATAMENTE
-          if (emAtendimentoHumano && ehComandoReativarBot(textoCliente)) {
+          // 3. SE O CLIENTE ENVIAR SAUDAÇÃO, AVISO DE ATRASO OU COMANDO DE REATIVAÇÃO, REATIVA O ROBÔ IMEDIATAMENTE
+          if (emAtendimentoHumano && (ehComandoReativarBot(textoCliente) || ehMensagemSobreAtraso(textoCliente))) {
             removerPausaAtendimentoHumano(remoteJid);
             emAtendimentoHumano = false;
-            console.log(`[ROBÔ REATIVADO] Conversa com ${remoteJid} reativada por comando/saudação ('${textoCliente}')!`);
+            console.log(`[ROBÔ REATIVADO] Conversa com ${remoteJid} reativada por saudação/aviso/comando ('${textoCliente}')!`);
           }
 
           // Atualiza lista de conversas ativas no painel
@@ -1811,12 +1850,6 @@ export async function iniciarWhatsAppBot() {
               legendaTexto: textoClienteOriginal,
               tipoMidia: tipoMsgCliente
             }).catch(() => {});
-            ativarPausaAtendimentoHumano(
-              remoteJid,
-              "Cliente enviou comprovante / foto durante atendimento",
-              nomeCliente,
-              telLimpo
-            );
             console.log(`[GRUPO ELAINE] Comprovante de ${nomeCliente} recebido durante atendimento humano encaminhado ao grupo!`);
             continue;
           }
@@ -2527,11 +2560,11 @@ async function processarMensagemRobo(
   // =========================================================================
   // 3. SE O CLIENTE ENVIOU IMAGEM / FOTO / COMPROVANTE (com ou sem legenda):
   // Informa o cliente com delicadeza e encaminha imediatamente para o grupo oficial da equipe "Elaine.IA"
+  // Não silencia o robô para que o cliente possa continuar conversando normalmente logo em seguida
   // =========================================================================
   if (extraInfo?.ehImagem) {
     const respostaImagem = `Recebi seu comprovante / foto, *${nomeCliente}*! 📸✨\n\nJá encaminhei diretamente no grupo oficial da nossa equipe para os barbeiros conferirem o recebimento! 💈\n\nCaso queira garantir ou agendar seu próximo horário no Booksy:\n👉 *${linkBooksy}* ✂️`;
     await enviarRespostaHumanizada(respostaImagem);
-    ativarPausaAtendimentoHumano(remoteJid, "Cliente enviou comprovante / foto", extraInfo?.pushName, numeroLimpo);
 
     // Encaminha a imagem/documento com legenda completa para o grupo da equipe "Elaine.IA"
     await encaminharComprovanteAoGrupoElaine({
