@@ -17,6 +17,7 @@ import {
   limparHistoricoChat
 } from "./gemini";
 import { iniciarAgendadorSincronizacaoBooksy } from "./booksy-sync";
+import { formatarTelefoneBR } from "./formatters";
 
 const AUTH_DIR = path.join(process.cwd(), "database", "auth_info_baileys");
 
@@ -157,23 +158,124 @@ export async function sincronizarGrupoElaine(): Promise<{ jid: string; nome: str
 
 export function ehMensagemDePagamentoPix(texto: string): boolean {
   if (!texto) return false;
-  const t = texto.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const t = texto.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
   return (
     t.includes("fiz o pix") ||
     t.includes("mandei o pix") ||
     t.includes("enviei o pix") ||
-    t.includes("ja paguei") ||
-    t.includes("ja fiz o pix") ||
-    t.includes("pago no pix") ||
+    t.includes("mandei o comprovante") ||
+    t.includes("enviei o comprovante") ||
     t.includes("segue o comprovante") ||
     t.includes("comprovante em anexo") ||
     t.includes("comprovante do pix") ||
+    t.includes("comprovante") ||
+    t.includes("ja paguei") ||
+    t.includes("ja fiz o pix") ||
+    t.includes("pago no pix") ||
     t.includes("ta pago") ||
-    t.includes("tá pago") ||
+    t.includes("ta transferido") ||
+    t.includes("transferi") ||
     t.includes("pix enviado") ||
+    t.includes("pix feito") ||
     t.includes("transferencia feita") ||
-    t.includes("transferência feita")
+    t.includes("valor enviado") ||
+    t.includes("mandei ai")
   );
+}
+
+// =========================================================================
+// ENCAMINHAMENTO OFICIAL DE COMPROVANTES AO GRUPO ELAINE.IA
+// =========================================================================
+export async function encaminharComprovanteAoGrupoElaine({
+  rawMsg,
+  remoteJid,
+  nomeCliente,
+  telefoneCliente,
+  legendaTexto,
+  tipoMidia
+}: {
+  rawMsg?: any;
+  remoteJid: string;
+  nomeCliente: string;
+  telefoneCliente: string;
+  legendaTexto?: string;
+  tipoMidia?: "imagem" | "documento" | "video" | "texto";
+}): Promise<boolean> {
+  try {
+    const grupoJid = await obterGrupoNotificacoesJid();
+    if (!grupoJid || !sock) {
+      console.warn("[GRUPO ELAINE] Grupo de notificações não configurado ou WhatsApp desconectado.");
+      return false;
+    }
+
+    const horaAviso = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+    const numLimpo = String(telefoneCliente || remoteJid).replace(/\D/g, "");
+    const telLink = numLimpo.length <= 11 && !numLimpo.startsWith("55") ? `55${numLimpo}` : numLimpo;
+    const telFormatado = formatarTelefoneBR(telLink);
+
+    const titulo = (tipoMidia === "texto")
+      ? "💳 *AVISO DE PIX / PAGAMENTO INFORMADO PELO CLIENTE!* 💈"
+      : "📸 *NOVO COMPROVANTE RECEBIDO DO CLIENTE!* 💈";
+
+    const detalheMensagem = legendaTexto && !legendaTexto.startsWith("📷 [") && !legendaTexto.startsWith("🎙️ [")
+      ? `\n💬 *Mensagem/Legenda do Cliente:* "${legendaTexto}"`
+      : "";
+
+    const legendaAlerta = `${titulo}\n\n👤 *Cliente:* ${nomeCliente}\n📱 *WhatsApp:* ${telFormatado}\n🔗 *Conversa Direta:* https://wa.me/${telLink}\n⏰ *Horário:* ${horaAviso}${detalheMensagem}\n\n_Comprovante recebido no WhatsApp da barbearia. Barbeiros, favor conferir o recebimento no banco!_`;
+
+    let bufferMidia: Buffer | null = null;
+    if (rawMsg) {
+      try {
+        bufferMidia = await downloadMediaMessage(
+          rawMsg,
+          "buffer",
+          {},
+          {
+            logger: pino({ level: "silent" }),
+            reuploadRequest: sock?.updateMediaMessage
+          }
+        );
+      } catch (errDownload) {
+        console.warn("[GRUPO ELAINE] Não foi possível fazer o download do buffer da mídia:", errDownload);
+      }
+    }
+
+    if (bufferMidia && bufferMidia.length > 0) {
+      let m = rawMsg?.message || rawMsg;
+      while (m?.ephemeralMessage?.message || m?.viewOnceMessage?.message || m?.viewOnceMessageV2?.message || m?.documentWithCaptionMessage?.message) {
+        m = m.ephemeralMessage?.message || m.viewOnceMessage?.message || m.viewOnceMessageV2?.message || m.documentWithCaptionMessage?.message;
+      }
+
+      if (m?.documentMessage || tipoMidia === "documento") {
+        const doc = m?.documentMessage;
+        await sock.sendMessage(grupoJid, {
+          document: bufferMidia,
+          mimetype: doc?.mimetype || "application/pdf",
+          fileName: doc?.fileName || `comprovante_${nomeCliente.toLowerCase().replace(/\s+/g, "_")}.pdf`,
+          caption: legendaAlerta
+        });
+      } else if (m?.videoMessage || tipoMidia === "video") {
+        await sock.sendMessage(grupoJid, {
+          video: bufferMidia,
+          caption: legendaAlerta
+        });
+      } else {
+        await sock.sendMessage(grupoJid, {
+          image: bufferMidia,
+          caption: legendaAlerta
+        });
+      }
+    } else {
+      // Se não há buffer (ou aviso em texto), envia como mensagem de texto
+      await sock.sendMessage(grupoJid, { text: legendaAlerta });
+    }
+
+    console.log(`[GRUPO ELAINE] Comprovante de ${nomeCliente} (${telLink}) encaminhado com sucesso ao grupo ${grupoJid}`);
+    return true;
+  } catch (err) {
+    console.error("[GRUPO ELAINE] Erro ao encaminhar comprovante ao grupo:", err);
+    return false;
+  }
 }
 
 // Cache oficial para retries do Baileys persistente na RAM (sobrevive a reconexões do socket)
@@ -1694,7 +1796,32 @@ export async function iniciarWhatsAppBot() {
             continue;
           }
 
-          // Se continuar em atendimento humano ativo (e cliente não enviou comando de reativação)
+          // Extrair se é áudio (PTT) ou mídia de comprovante/foto
+          const ehAudio = (tipoMsgCliente === "audio");
+          const ehImagem = (tipoMsgCliente === "imagem" || tipoMsgCliente === "documento" || tipoMsgCliente === "video");
+
+          // SE O CLIENTE ENVIAR COMPROVANTE (IMAGEM / DOCUMENTO / VÍDEO) ENQUANTO EM ATENDIMENTO HUMANO:
+          // ENCAMINHA IMEDIATAMENTE PARA O GRUPO DA EQUIPE para os barbeiros ficarem cientes do recebimento!
+          if (emAtendimentoHumano && ehImagem) {
+            encaminharComprovanteAoGrupoElaine({
+              rawMsg: msg,
+              remoteJid,
+              nomeCliente,
+              telefoneCliente: telLimpo,
+              legendaTexto: textoClienteOriginal,
+              tipoMidia: tipoMsgCliente
+            }).catch(() => {});
+            ativarPausaAtendimentoHumano(
+              remoteJid,
+              "Cliente enviou comprovante / foto durante atendimento",
+              nomeCliente,
+              telLimpo
+            );
+            console.log(`[GRUPO ELAINE] Comprovante de ${nomeCliente} recebido durante atendimento humano encaminhado ao grupo!`);
+            continue;
+          }
+
+          // Se continuar em atendimento humano ativo (e cliente não enviou comando de reativação nem comprovante)
           if (emAtendimentoHumano) {
             ativarPausaAtendimentoHumano(
               remoteJid,
@@ -1709,17 +1836,6 @@ export async function iniciarWhatsAppBot() {
           // 5. Preservar notificações no celular:
           // NÃO marcamos como lida no Baileys (sock.readMessages) para que o WhatsApp do barbeiro
           // toque, vibre e exiba o aviso de mensagem não lida normalmente no celular.
-
-          // 6. Extrair se é áudio (PTT) ou mídia
-          const ehAudio = Boolean(
-            msg.message.audioMessage ||
-            (msg.message as any)?.ptvMessage
-          );
-          const ehImagem = Boolean(
-            msg.message.imageMessage ||
-            msg.message.videoMessage ||
-            msg.message.documentMessage
-          );
 
           // 7. Enfileirar no buffer inteligente com debounce por chat
           if (!chatBuffers.has(remoteJid)) {
@@ -2413,55 +2529,19 @@ async function processarMensagemRobo(
   // Informa o cliente com delicadeza e encaminha imediatamente para o grupo oficial da equipe "Elaine.IA"
   // =========================================================================
   if (extraInfo?.ehImagem) {
-    const horaAviso = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
-    const respostaImagem = `Recebi sua imagem / foto, *${nomeCliente}*! 📸✨\n\nComo sou uma assistente virtual de texto, já encaminhei o seu arquivo diretamente no grupo oficial da nossa equipe para os barbeiros conferirem!\n\nSe você enviou um comprovante de Pix ou pagamento, a equipe já está verificando. Caso queira garantir ou agendar seu próximo horário no Booksy:\n👉 *${linkBooksy}* 💈`;
+    const respostaImagem = `Recebi seu comprovante / foto, *${nomeCliente}*! 📸✨\n\nJá encaminhei diretamente no grupo oficial da nossa equipe para os barbeiros conferirem o recebimento! 💈\n\nCaso queira garantir ou agendar seu próximo horário no Booksy:\n👉 *${linkBooksy}* ✂️`;
     await enviarRespostaHumanizada(respostaImagem);
-    ativarPausaAtendimentoHumano(remoteJid, "Cliente enviou imagem / foto / comprovante", extraInfo?.pushName, numeroLimpo);
+    ativarPausaAtendimentoHumano(remoteJid, "Cliente enviou comprovante / foto", extraInfo?.pushName, numeroLimpo);
 
-    // Encaminha a imagem/mídia com legenda completa para o grupo da equipe "Elaine.IA"
-    try {
-      const grupoJid = await obterGrupoNotificacoesJid();
-      if (grupoJid && sock) {
-        let bufferMidia: Buffer | null = null;
-        if (extraInfo.rawMsg) {
-          try {
-            bufferMidia = await downloadMediaMessage(
-              extraInfo.rawMsg,
-              "buffer",
-              {},
-              {
-                logger: pino({ level: "silent" }),
-                reuploadRequest: sock?.updateMediaMessage
-              }
-            );
-          } catch (e) {}
-        }
-
-        const legendaAlerta = `📸 *NOVO COMPROVANTE / FOTO ENVIADA PELO CLIENTE!* 💈\n\n👤 *Cliente:* ${nomeCliente}\n📱 *WhatsApp:* https://wa.me/${telefoneRealCliente}\n⏰ *Horário:* ${horaAviso}\n💬 *Legenda/Mensagem:* "${texto || "Sem legenda"}"\n\n_Foto enviada pelo cliente no WhatsApp da barbearia. Favor conferir o recebimento do Pix ou atendimento._`;
-
-        if (bufferMidia && bufferMidia.length > 0) {
-          if (extraInfo.rawMsg?.message?.documentMessage) {
-            const doc = extraInfo.rawMsg.message.documentMessage;
-            await sock.sendMessage(grupoJid, {
-              document: bufferMidia,
-              mimetype: doc.mimetype || "application/pdf",
-              fileName: doc.fileName || "comprovante.pdf",
-              caption: legendaAlerta
-            });
-          } else {
-            await sock.sendMessage(grupoJid, {
-              image: bufferMidia,
-              caption: legendaAlerta
-            });
-          }
-        } else {
-          await enviarMensagemDoBot(grupoJid, { text: legendaAlerta });
-        }
-        console.log(`[GRUPO ELAINE] Comprovante/foto de ${nomeCliente} enviado com sucesso para o grupo (${grupoJid})`);
-      }
-    } catch (errMidiaGrupo) {
-      console.error("[GRUPO ELAINE] Erro ao enviar comprovante para o grupo:", errMidiaGrupo);
-    }
+    // Encaminha a imagem/documento com legenda completa para o grupo da equipe "Elaine.IA"
+    await encaminharComprovanteAoGrupoElaine({
+      rawMsg: extraInfo.rawMsg,
+      remoteJid,
+      nomeCliente,
+      telefoneCliente: telefoneRealCliente,
+      legendaTexto: texto,
+      tipoMidia: "imagem"
+    });
     return;
   }
 
@@ -2474,15 +2554,13 @@ async function processarMensagemRobo(
 
   // Se o cliente enviou mensagem em texto informando que fez Pix / pagamento
   if (ehMensagemDePagamentoPix(tLimpoMsg)) {
-    try {
-      const grupoJid = await obterGrupoNotificacoesJid();
-      if (grupoJid) {
-        const horaAviso = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
-        const msgAvisoPix = `💳 *AVISO DE PIX ENVIADO PELO CLIENTE!* 💈\n\n👤 *Cliente:* ${nomeCliente}\n📱 *WhatsApp:* https://wa.me/${telefoneRealCliente}\n⏰ *Horário:* ${horaAviso}\n💬 *Mensagem do Cliente:* "${texto}"\n\n_Cliente informou no WhatsApp que realizou pagamento via Pix. Favor conferir no extrato da conta bancária._`;
-        await enviarMensagemDoBot(grupoJid, { text: msgAvisoPix });
-        console.log(`[GRUPO ELAINE] Aviso de Pix em texto de ${nomeCliente} enviado ao grupo (${grupoJid})`);
-      }
-    } catch (e) {}
+    await encaminharComprovanteAoGrupoElaine({
+      remoteJid,
+      nomeCliente,
+      telefoneCliente: telefoneRealCliente,
+      legendaTexto: texto,
+      tipoMidia: "texto"
+    });
   }
 
   // =========================================================================
