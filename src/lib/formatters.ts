@@ -1,25 +1,44 @@
 // Utilitários de Máscara e Validação à prova de erros para Telefones Brasileiros e WhatsApp
 
+// Máscara fluída e natural para inputs de formulários (digitação sem travamentos ou duplicação)
+export function mascaraTelefoneInput(valor: string): string {
+  if (!valor) return "";
+  let limpo = valor.replace(/\D/g, "");
+
+  // Se colar ou digitar DDI 55 com mais de 10 dígitos (ex: 5511999999999)
+  if (limpo.startsWith("55") && limpo.length > 11) {
+    limpo = limpo.slice(2);
+  }
+
+  // Limita a no máximo 11 dígitos nacionais (DDD + 9 dígitos)
+  limpo = limpo.slice(0, 11);
+
+  if (limpo.length === 0) return "";
+  if (limpo.length <= 2) return `(${limpo}`;
+  if (limpo.length <= 6) return `(${limpo.slice(0, 2)}) ${limpo.slice(2)}`;
+  if (limpo.length <= 10) {
+    return `(${limpo.slice(0, 2)}) ${limpo.slice(2, 6)}-${limpo.slice(6)}`;
+  }
+  // 11 dígitos: (11) 98888-7777
+  return `(${limpo.slice(0, 2)}) ${limpo.slice(2, 7)}-${limpo.slice(7, 11)}`;
+}
+
+// Formatação oficial para exibição na tela (cards, tabelas e WhatsApp)
 export function formatarTelefoneBR(valor: string): string {
   if (!valor) return "";
   let limpo = valor.replace(/\D/g, "");
 
-  // Se o número tiver DDI 55 (Brasil) no início (12 ou 13 dígitos, ex: 5511978235873 ou 551178235873)
+  // Se o número tiver DDI 55 (Brasil) no início (12 ou 13 dígitos, ex: 5511978235873)
   if (limpo.startsWith("55") && limpo.length >= 12) {
     limpo = limpo.slice(2);
-  }
-
-  // Se for celular brasileiro com 8 dígitos sem o 9º dígito (ex: DDD 11 + 78235873), insere o 9º dígito
-  if (limpo.length === 10 && ["6", "7", "8", "9"].includes(limpo.charAt(2))) {
-    limpo = limpo.slice(0, 2) + "9" + limpo.slice(2);
   }
 
   // Limita ao máximo de 11 dígitos nacionais (DDD + 9 dígitos)
   limpo = limpo.slice(0, 11);
 
   if (limpo.length === 0) return "";
-  if (limpo.length <= 2) return `+55 (${limpo}`;
-  if (limpo.length <= 6) return `+55 (${limpo.slice(0, 2)}) ${limpo.slice(2)}`;
+  if (limpo.length <= 2) return `(${limpo})`;
+  if (limpo.length <= 6) return `(${limpo.slice(0, 2)}) ${limpo.slice(2)}`;
   if (limpo.length <= 10) {
     return `+55 (${limpo.slice(0, 2)}) ${limpo.slice(2, 6)}-${limpo.slice(6)}`;
   }

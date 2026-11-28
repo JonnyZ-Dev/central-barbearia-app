@@ -58,7 +58,7 @@ import {
   Mic,
   Image as ImageIcon
 } from "lucide-react";
-import { formatarTelefoneBR, validarTelefoneBR } from "@/lib/formatters";
+import { formatarTelefoneBR, validarTelefoneBR, mascaraTelefoneInput } from "@/lib/formatters";
 
 const PROMPT_PADRAO_GEMINI = `Você é a Elaine.IA, a assistente virtual oficial da barbearia.
 Seu objetivo é recepcionar e atender os clientes no WhatsApp com muita delicadeza, educação e elegância, mantendo uma comunicação jovem, atenciosa e prestativa.
@@ -2113,7 +2113,7 @@ export default function Dashboard() {
 
                         <div className="flex items-center gap-1">
                           <button
-                            onClick={() => setModalEditarMensalista(m)}
+                            onClick={() => setModalEditarMensalista({ ...m, whatsapp: mascaraTelefoneInput(m.whatsapp) })}
                             className="text-zinc-400 hover:text-white p-1.5 hover:bg-zinc-800 rounded-lg transition"
                             title="Editar Dados Completos"
                           >
@@ -2488,7 +2488,7 @@ export default function Dashboard() {
                         setFormBarbeiro({
                           id: b.id,
                           nome: b.nome,
-                          telefone_whatsapp: b.telefone_whatsapp,
+                          telefone_whatsapp: mascaraTelefoneInput(b.telefone_whatsapp),
                           email: b.email || "",
                           tipo: b.tipo || "BARBEIRO"
                         });
@@ -3847,7 +3847,7 @@ export default function Dashboard() {
                         type="text" 
                         maxLength={15}
                         value={data?.config?.telefone_principal || ""}
-                        onChange={(e) => setData({ ...data, config: { ...data.config, telefone_principal: formatarTelefoneBR(e.target.value) } })}
+                        onChange={(e) => setData({ ...data, config: { ...data.config, telefone_principal: mascaraTelefoneInput(e.target.value) } })}
                         placeholder="(11) 96012-9564"
                         className="w-full mt-1 bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-amber-500 font-medium font-mono"
                       />
@@ -4860,7 +4860,7 @@ export default function Dashboard() {
                   maxLength={15}
                   placeholder="(11) 99999-9999"
                   value={formMensalista.whatsapp}
-                  onChange={(e) => setFormMensalista({ ...formMensalista, whatsapp: formatarTelefoneBR(e.target.value) })}
+                  onChange={(e) => setFormMensalista({ ...formMensalista, whatsapp: mascaraTelefoneInput(e.target.value) })}
                   className="w-full mt-1 bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-sm text-white focus:border-amber-500 outline-none font-mono"
                 />
               </div>
@@ -5017,7 +5017,7 @@ export default function Dashboard() {
                   required
                   maxLength={15}
                   value={modalEditarMensalista.whatsapp}
-                  onChange={(e) => setModalEditarMensalista({ ...modalEditarMensalista, whatsapp: formatarTelefoneBR(e.target.value) })}
+                  onChange={(e) => setModalEditarMensalista({ ...modalEditarMensalista, whatsapp: mascaraTelefoneInput(e.target.value) })}
                   className="w-full mt-1 bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-sm text-white focus:border-amber-500 outline-none font-mono"
                 />
               </div>
@@ -5390,7 +5390,7 @@ export default function Dashboard() {
                   maxLength={15}
                   placeholder="(11) 99999-9999"
                   value={formBarbeiro.telefone_whatsapp}
-                  onChange={(e) => setFormBarbeiro({ ...formBarbeiro, telefone_whatsapp: formatarTelefoneBR(e.target.value) })}
+                  onChange={(e) => setFormBarbeiro({ ...formBarbeiro, telefone_whatsapp: mascaraTelefoneInput(e.target.value) })}
                   className="w-full mt-1 bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-sm text-white focus:border-amber-500 outline-none font-mono"
                 />
               </div>
