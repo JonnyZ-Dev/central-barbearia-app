@@ -70,6 +70,12 @@ const clientesAguardandoBarbeiroAtraso = new Map<string, {
   textoOriginal: string;
 }>();
 
+// Rastreamento inteligente de clientes que solicitaram ou insistiram em agendar direto pela Elaine.IA
+const clientesAguardandoBarbeiroAgendamento = new Map<string, {
+  timestamp: number;
+  textoOriginal: string;
+}>();
+
 // =========================================================================
 // CANAL OFICIAL DA EQUIPE (GRUPO ELAINE.IA NO WHATSAPP)
 // Canal exclusivo para envio de notificações, alertas de atraso, avisos e comprovantes.
@@ -470,6 +476,72 @@ export function ehMensagemSobreAtraso(texto: string): boolean {
     t.includes("fico esperando") ||
     t.includes("esperando ai") ||
     t.includes("esperando la")
+  );
+}
+
+// Detecta se a mensagem do cliente expressa vontade de agendar diretamente com a atendente virtual / WhatsApp ou dificuldade com Booksy
+export function ehPedidoAgendamentoDireto(texto: string): boolean {
+  if (!texto) return false;
+  const t = texto.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  return (
+    t.includes("marca pra mim") ||
+    t.includes("marca para mim") ||
+    t.includes("marca ai") ||
+    t.includes("marca aí") ||
+    t.includes("marca pra eu") ||
+    t.includes("marcar pra mim") ||
+    t.includes("marcar para mim") ||
+    t.includes("agenda pra mim") ||
+    t.includes("agenda para mim") ||
+    t.includes("agenda ai") ||
+    t.includes("agenda aí") ||
+    t.includes("agendar pra mim") ||
+    t.includes("agendar para mim") ||
+    t.includes("consegue agendar") ||
+    t.includes("consegue marcar") ||
+    t.includes("tem como agendar por aqui") ||
+    t.includes("tem como marcar por aqui") ||
+    t.includes("tem como agendar") ||
+    t.includes("tem como marcar") ||
+    t.includes("marca por aqui") ||
+    t.includes("agenda por aqui") ||
+    t.includes("agendar por aqui") ||
+    t.includes("marcar por aqui") ||
+    t.includes("prefiro por aqui") ||
+    t.includes("prefiro marcar por aqui") ||
+    t.includes("prefiro agendar por aqui") ||
+    t.includes("marca um horario") ||
+    t.includes("marca meu horario") ||
+    t.includes("marca o meu") ||
+    t.includes("agenda um horario") ||
+    t.includes("quero marcar um horario") ||
+    t.includes("quero agendar um horario") ||
+    t.includes("nao consigo no booksy") ||
+    t.includes("nao consigo pelo booksy") ||
+    t.includes("nao consigo pelo link") ||
+    t.includes("nao consigo entrar no link") ||
+    t.includes("nao sei mexer no link") ||
+    t.includes("nao sei mexer") ||
+    t.includes("nao tenho o app") ||
+    t.includes("nao tenho app") ||
+    t.includes("nao tenho o aplicativo") ||
+    t.includes("nao tenho aplicativo") ||
+    t.includes("nao abre o link") ||
+    t.includes("nao abre") ||
+    t.includes("link nao abre") ||
+    t.includes("nao vou entrar no booksy") ||
+    t.includes("nao vou entrar") ||
+    t.includes("marca comigo") ||
+    t.includes("marca direto") ||
+    t.includes("agendar direto") ||
+    t.includes("tem horario hoje") ||
+    t.includes("tem vaga hoje") ||
+    t.includes("tem horario para hoje") ||
+    t.includes("tem vaga para hoje") ||
+    t.includes("tem horario pra hoje") ||
+    t.includes("tem vaga pra hoje") ||
+    t.includes("tem como me atender hoje") ||
+    t.includes("da pra me atender hoje")
   );
 }
 
@@ -1422,7 +1494,7 @@ async function dispararProcessamentoChat(remoteJid: string) {
 
   // Se o atendimento humano estiver ativo para esta conversa
   if (verificarAtendimentoHumanoAtivo(remoteJid)) {
-    const temComandoReativar = chatState.mensagens.some(m => ehComandoReativarBot(m.texto));
+    const temComandoReativar = chatState.mensagens.some(m => ehComandoReativarBot(m.texto) || ehMensagemSobreAtraso(m.texto) || ehPedidoAgendamentoDireto(m.texto));
     if (!temComandoReativar) {
       chatState.mensagens = [];
       console.log(`[ROBÔ SILENCIADO] Atendimento humano ativo para ${remoteJid}. Mensagens acumuladas não dispararão o robô.`);
@@ -1837,11 +1909,11 @@ export async function iniciarWhatsAppBot() {
             continue;
           }
 
-          // 3. SE O CLIENTE ENVIAR SAUDAÇÃO, AVISO DE ATRASO OU COMANDO DE REATIVAÇÃO, REATIVA O ROBÔ IMEDIATAMENTE
-          if (emAtendimentoHumano && (ehComandoReativarBot(textoCliente) || ehMensagemSobreAtraso(textoCliente))) {
+          // 3. SE O CLIENTE ENVIAR SAUDAÇÃO, AVISO DE ATRASO OU PEDIDO DE AGENDAMENTO, REATIVA O ROBÔ IMEDIATAMENTE
+          if (emAtendimentoHumano && (ehComandoReativarBot(textoCliente) || ehMensagemSobreAtraso(textoCliente) || ehPedidoAgendamentoDireto(textoCliente))) {
             removerPausaAtendimentoHumano(remoteJid);
             emAtendimentoHumano = false;
-            console.log(`[ROBÔ REATIVADO] Conversa com ${remoteJid} reativada por saudação/aviso/comando ('${textoCliente}')!`);
+            console.log(`[ROBÔ REATIVADO] Conversa com ${remoteJid} reativada por saudação/aviso/agendamento ('${textoCliente}')!`);
           }
 
           // Atualiza lista de conversas ativas no painel
@@ -2737,6 +2809,118 @@ async function processarMensagemRobo(
     });
   };
 
+  // Helper para disparar alerta de agendamento no WhatsApp do barbeiro e no grupo oficial Elaine.IA com @menção
+  const dispararAlertaAgendamentoAoBarbeiro = async (
+    barbeiroAlvo: any,
+    textoDoAgendamento: string,
+    genericoQualquerBarbeiro: boolean = false
+  ) => {
+    const nomeBarbeiroExibicao = barbeiroAlvo.nome.split(" ")[0];
+
+    // 1. Verifica Anti-Spam por cliente (5 min) para não inundar o WhatsApp se mandar várias msgs
+    const ultimoAlertaCliente = ultimosAlertasPorCliente.get(remoteJid) || 0;
+    const clienteEmCooldown = (agoraAlerta - ultimoAlertaCliente) < INTERVALO_COOLDOWN_CLIENTE_MS;
+
+    if (clienteEmCooldown) {
+      const respostaCooldown = `Perfeito, *${nomeCliente}*! O *${nomeBarbeiroExibicao}* já recebeu seu pedido de agendamento no WhatsApp particular dele e no grupo da nossa equipe há poucos instantes! 🔔💈\n\nComo ele atende com hora marcada e pode estar atendendo na cadeira agora, ele vai dar uma olhada na agenda e te responder assim que liberar!\n\nCaso queira conferir os horários livres em tempo real no Booksy:\n👉 *${linkBooksy}* ✂️`;
+      await enviarRespostaHumanizada(respostaCooldown);
+      ativarPausaAtendimentoHumano(remoteJid, `Agendamento solicitado para o barbeiro ${nomeBarbeiroExibicao}`, nomeCliente, telefoneRealCliente);
+      return;
+    }
+
+    // 2. Disparo no WhatsApp particular/profissional do barbeiro
+    let numBarbeiro = String(barbeiroAlvo.telefone_whatsapp || "").replace(/\D/g, "");
+    if (numBarbeiro.length <= 11 && !numBarbeiro.startsWith("55")) {
+      numBarbeiro = "55" + numBarbeiro;
+    }
+    const barbeiroJid = numBarbeiro ? `${numBarbeiro}@s.whatsapp.net` : null;
+
+    const horaAviso = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+    const detalheMsg = extraInfo?.audioOriginal
+      ? `🎙️ [Áudio do Cliente]: ${extraInfo.transcricaoAudio || texto}`
+      : textoDoAgendamento;
+
+    const numClienteLimpo = String(telefoneRealCliente || remoteJid).replace(/\D/g, "");
+    const telClienteLink = numClienteLimpo.length <= 11 && !numClienteLimpo.startsWith("55") ? `55${numClienteLimpo}` : numClienteLimpo;
+    const telClienteFormatado = formatarTelefoneBR(telClienteLink);
+    let alertaEnviadoComSucesso = false;
+
+    if (barbeiroJid && barbeiroJid !== remoteJid) {
+      const msgAlertaBarbeiro = `🔔 *NOVA SOLICITAÇÃO DE AGENDAMENTO DIRETO!* 💈\n\nOlá, *${barbeiroAlvo.nome}*! O cliente *${nomeCliente}* deseja agendar um horário diretamente com você pelo WhatsApp:\n\n📝 "${detalheMsg}"\n📱 *WhatsApp do Cliente:* ${telClienteFormatado} (https://wa.me/${telClienteLink})\n⏰ *Horário do Pedido:* ${horaAviso}\n\n_Por favor, verifique sua agenda e responda ao cliente assim que liberar da cadeira!_`;
+
+      try {
+        await enviarMensagemDoBot(barbeiroJid, { text: msgAlertaBarbeiro });
+        console.log(`[ALERTA AGENDAMENTO] Notificação enviada para ${barbeiroAlvo.nome} (${barbeiroJid})`);
+        alertaEnviadoComSucesso = true;
+        ultimosAlertasPorCliente.set(remoteJid, agoraAlerta);
+        const historicoAtualizado = [...(ultimosAlertasPorBarbeiro.get(barbeiroJid) || []).filter(t => agoraAlerta - t < JANELA_HORA_BARBEIRO_MS), agoraAlerta];
+        ultimosAlertasPorBarbeiro.set(barbeiroJid, historicoAtualizado);
+      } catch (errAlerta) {
+        console.error(`[ALERTA AGENDAMENTO] Falha ao enviar para ${barbeiroJid}:`, errAlerta);
+      }
+    }
+
+    // 2.1. Compartilha o alerta no grupo oficial da equipe "Elaine.IA" MARCANDO o barbeiro (@barbeiro)
+    try {
+      let grupoJid = await obterGrupoNotificacoesJid();
+      if (!grupoJid && sock) {
+        const sync = await sincronizarGrupoElaine(true);
+        if (sync?.jid) grupoJid = sync.jid;
+      }
+
+      if (grupoJid && sock) {
+        const horaAvisoGrupo = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+        const jidsMencao: string[] = [];
+        let mencaoTexto = "";
+
+        if (genericoQualquerBarbeiro) {
+          for (const b of barbeirosAtivos) {
+            let nb = String(b.telefone_whatsapp || "").replace(/\D/g, "");
+            if (nb.length <= 11 && !nb.startsWith("55")) nb = "55" + nb;
+            if (nb) jidsMencao.push(`${nb}@s.whatsapp.net`);
+          }
+          mencaoTexto = jidsMencao.map(j => `@${j.split("@")[0]}`).join(" ");
+        } else {
+          const ddiBarbeiro = numBarbeiro;
+          const jidBarbeiroMencao = ddiBarbeiro ? `${ddiBarbeiro}@s.whatsapp.net` : null;
+          if (jidBarbeiroMencao) jidsMencao.push(jidBarbeiroMencao);
+          mencaoTexto = jidBarbeiroMencao ? `@${ddiBarbeiro}` : `*${barbeiroAlvo.nome.toUpperCase()}*`;
+        }
+
+        const fraseInformativo = `🔔 ${mencaoTexto} - O cliente *${nomeCliente}* te mandou uma mensagem e deseja agendar um horário com você:\n\n💬 "${detalheMsg}"\n\n📱 *WhatsApp do Cliente:* ${telClienteFormatado}\n🔗 *Conversa Direta:* https://wa.me/${telClienteLink}\n⏰ *Horário da Solicitação:* ${horaAvisoGrupo}\n\n_Informativo compartilhado no grupo caso o ${nomeBarbeiroExibicao} esteja na cadeira cortando cabelo._`;
+
+        await sock.sendMessage(grupoJid, {
+          text: fraseInformativo,
+          mentions: jidsMencao
+        });
+        console.log(`[ALERTA GRUPO AGENDAMENTO] Notificação compartilhada no grupo ${grupoJid} com menção oficial!`);
+      }
+    } catch (errGrupo) {
+      console.error("[ALERTA GRUPO AGENDAMENTO] Falha ao compartilhar alerta no grupo Elaine.IA:", errGrupo);
+    }
+
+    // 3. Ativa atendimento humano no painel da barbearia
+    ativarPausaAtendimentoHumano(
+      remoteJid,
+      `Agendamento direto solicitado para o barbeiro ${nomeBarbeiroExibicao}`,
+      nomeCliente,
+      telefoneRealCliente
+    );
+
+    // 4. Resposta calorosa, formal, amigável e respeitosa da Elaine.IA ao cliente
+    const respostaCliente = `Perfeito, *${nomeCliente}*! Já avisei o *${nomeBarbeiroExibicao}* no WhatsApp particular dele e marquei ele no grupo da nossa equipe avisando que você deseja agendar com ele! 💈✂️\n\nComo ele pode estar no atendimento na cadeira agora, ele vai dar uma olhada na agenda e te responder por aqui assim que liberar! 😉`;
+
+    await enviarRespostaHumanizada(respostaCliente);
+    registrarAtividadeConversa(remoteJid, {
+      numero: telefoneRealCliente,
+      nome: nomeCliente,
+      ultimaMensagem: respostaCliente,
+      ultimoRemetente: "IA",
+      status: "HUMANO",
+      motivoPausa: `Agendamento direcionado ao barbeiro ${nomeBarbeiroExibicao}`
+    });
+  };
+
   // FLUXO A: Cliente que estava aguardando responder com qual barbeiro marcou
   const estadoAtraso = clientesAguardandoBarbeiroAtraso.get(remoteJid);
   const estaAguardandoBarbeiro = Boolean(estadoAtraso && (agoraAlerta - estadoAtraso.timestamp < 15 * 60 * 1000));
@@ -2788,6 +2972,77 @@ async function processarMensagemRobo(
     }
   }
 
+  // FLUXO C: Cliente que estava aguardando responder qual barbeiro favorito e dia/horário deseja agendar
+  const estadoAgendamento = clientesAguardandoBarbeiroAgendamento.get(remoteJid);
+  const estaAguardandoAgendamento = Boolean(estadoAgendamento && (agoraAlerta - estadoAgendamento.timestamp < 20 * 60 * 1000));
+
+  if (estaAguardandoAgendamento) {
+    // 1. Cliente optou por deixar pra lá, outro dia ou ir pelo Booksy
+    if (
+      tLimpoMsg.includes("outro dia") ||
+      tLimpoMsg.includes("deixar pra") ||
+      tLimpoMsg.includes("deixa pra") ||
+      tLimpoMsg.includes("cancela") ||
+      tLimpoMsg.includes("nao vai dar") ||
+      tLimpoMsg.includes("não vai dar") ||
+      tLimpoMsg.includes("vou pelo link") ||
+      tLimpoMsg.includes("vou pelo booksy")
+    ) {
+      clientesAguardandoBarbeiroAgendamento.delete(remoteJid);
+      const respDesistencia = `Sem problemas, *${nomeCliente}*! Entendo perfeitamente! 💈\n\nQuando quiser garantir o seu novo horário com comodidade e sem fila, nosso Booksy oficial está sempre à disposição:\n👉 *${linkBooksy}* ✂️\n\nTenha um ótimo dia e até logo!`;
+      await enviarRespostaHumanizada(respDesistencia);
+      registrarAtividadeConversa(remoteJid, {
+        numero: telefoneRealCliente,
+        nome: nomeCliente,
+        ultimaMensagem: respDesistencia,
+        ultimoRemetente: "IA",
+        status: "IA"
+      });
+      return;
+    }
+
+    // 2. Cliente respondeu informando o nome do barbeiro
+    const barbeiroInformado = encontrarBarbeiroPorTexto(tLimpoMsg, barbeirosAtivos);
+    if (barbeiroInformado) {
+      const textoCompleto = `${estadoAgendamento?.textoOriginal || "Desejo agendar horário"} | Preferência: ${texto}`;
+      clientesAguardandoBarbeiroAgendamento.delete(remoteJid);
+      await dispararAlertaAgendamentoAoBarbeiro(barbeiroInformado, textoCompleto);
+      return;
+    }
+
+    // 3. Cliente disse "tanto faz", "qualquer um", "o primeiro que tiver"
+    if (
+      tLimpoMsg.includes("tanto faz") ||
+      tLimpoMsg.includes("qualquer um") ||
+      tLimpoMsg.includes("qualquer") ||
+      tLimpoMsg.includes("o primeiro") ||
+      tLimpoMsg.includes("quem tiver") ||
+      tLimpoMsg.includes("o que tiver") ||
+      tLimpoMsg.includes("quem puder") ||
+      tLimpoMsg.includes("sem preferencia") ||
+      tLimpoMsg.includes("sem preferência")
+    ) {
+      const barbeiroAlvo = barbeirosAtivos[0];
+      const textoCompleto = `${estadoAgendamento?.textoOriginal || "Desejo agendar horário"} | Cliente sem preferência de profissional: ${texto}`;
+      clientesAguardandoBarbeiroAgendamento.delete(remoteJid);
+      await dispararAlertaAgendamentoAoBarbeiro(barbeiroAlvo, textoCompleto, true);
+      return;
+    }
+
+    // 4. Se o cliente passou dia/horário mas ainda não informou o barbeiro:
+    const listaOficial = barbeirosAtivos.map(b => `*${b.nome.split(" ")[0]}*`).join(" ou ");
+    const msgReiterar = `Anotado, *${nomeCliente}*! E com qual dos nossos barbeiros você prefere cortar / qual é o seu favorito: ${listaOficial}? Já vou mandar o aviso agora mesmo para ele reservar esse horário para você! 📱✂️`;
+    await enviarRespostaHumanizada(msgReiterar);
+    registrarAtividadeConversa(remoteJid, {
+      numero: telefoneRealCliente,
+      nome: nomeCliente,
+      ultimaMensagem: msgReiterar,
+      ultimoRemetente: "IA",
+      status: "IA"
+    });
+    return;
+  }
+
   // FLUXO B: Cliente acabou de comunicar atraso, esquecimento de horário ou dúvida se dá pra ir
   if (ehMensagemSobreAtraso(tLimpoMsg)) {
     const barbeiroNoTexto = encontrarBarbeiroPorTexto(tLimpoMsg, barbeirosAtivos);
@@ -2811,6 +3066,36 @@ async function processarMensagemRobo(
         numero: telefoneRealCliente,
         nome: nomeCliente,
         ultimaMensagem: respostaPerguntaBarbeiro,
+        ultimoRemetente: "IA",
+        status: "IA"
+      });
+      return;
+    }
+  }
+
+  // FLUXO D: Cliente pede para agendar diretamente pelo WhatsApp ou insiste após o link do Booksy
+  if (ehPedidoAgendamentoDireto(tLimpoMsg)) {
+    const barbeiroNoTexto = encontrarBarbeiroPorTexto(tLimpoMsg, barbeirosAtivos);
+
+    if (barbeiroNoTexto) {
+      // O cliente já informou o barbeiro na mesma mensagem! (ex: "consegue agendar com o Gabriel hoje às 16h?")
+      await dispararAlertaAgendamentoAoBarbeiro(barbeiroNoTexto, texto);
+      return;
+    } else {
+      // Pergunta com acolhimento, simpatia e formalidade qual barbeiro favorito e dia/horário
+      clientesAguardandoBarbeiroAgendamento.set(remoteJid, {
+        timestamp: agoraAlerta,
+        textoOriginal: texto
+      });
+
+      const listaNomes = barbeirosAtivos.map(b => `*${b.nome.split(" ")[0]}*`).join(" ou ");
+      const respostaPerguntaAgendamento = `Sem problemas, *${nomeCliente}*! Com muito prazer te ajudo por aqui! 💈\n\n**Com qual dos nossos barbeiros você prefere cortar / qual é o seu barbeiro favorito (${listaNomes})?** E para qual dia e horário você gostaria?\n\nMe fala que já vou avisar ele agora mesmo no WhatsApp e no grupo da equipe para reservar o seu horário! 📱✂️`;
+
+      await enviarRespostaHumanizada(respostaPerguntaAgendamento);
+      registrarAtividadeConversa(remoteJid, {
+        numero: telefoneRealCliente,
+        nome: nomeCliente,
+        ultimaMensagem: respostaPerguntaAgendamento,
         ultimoRemetente: "IA",
         status: "IA"
       });
