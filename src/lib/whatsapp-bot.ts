@@ -100,7 +100,8 @@ export async function obterGrupoNotificacoesJid(): Promise<string | null> {
     if (grupos) {
       for (const [jid, meta] of Object.entries(grupos as Record<string, any>)) {
         const nome = (meta?.subject || "").trim();
-        if (nome.toLowerCase().includes("elaine")) {
+        const nomeNorm = nome.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+        if (nomeNorm.includes("elaine") || nomeNorm.includes("equipe") || nomeNorm.includes("barbearia") || nomeNorm.includes("barbeiro")) {
           jidGrupoNotificacoesCache = jid;
           nomeGrupoNotificacoesCache = nome;
           console.log(`[GRUPO ELAINE.IA] Grupo oficial identificado automaticamente: "${nome}" (${jid})`);
@@ -145,7 +146,10 @@ export async function listarGruposWhatsApp(): Promise<any[]> {
   }
 }
 
-export async function sincronizarGrupoElaine(): Promise<{ jid: string; nome: string } | null> {
+export async function sincronizarGrupoElaine(forcar: boolean = false): Promise<{ jid: string; nome: string } | null> {
+  if (forcar) {
+    jidGrupoNotificacoesCache = null;
+  }
   const jid = await obterGrupoNotificacoesJid();
   if (jid) {
     return {
@@ -202,7 +206,11 @@ export async function encaminharComprovanteAoGrupoElaine({
   tipoMidia?: "imagem" | "documento" | "video" | "texto";
 }): Promise<boolean> {
   try {
-    const grupoJid = await obterGrupoNotificacoesJid();
+    let grupoJid = await obterGrupoNotificacoesJid();
+    if (!grupoJid && sock) {
+      const sync = await sincronizarGrupoElaine(true);
+      if (sync?.jid) grupoJid = sync.jid;
+    }
     if (!grupoJid || !sock) {
       console.warn("[GRUPO ELAINE] Grupo de notificações não configurado ou WhatsApp desconectado.");
       return false;
@@ -1665,7 +1673,23 @@ export async function iniciarWhatsAppBot() {
           if (!msg || !msg.message) continue;
 
           const remoteJid = msg.key.remoteJid;
-          if (!remoteJid || remoteJid.endsWith("@g.us") || remoteJid === "status@broadcast") continue;
+          if (!remoteJid || remoteJid === "status@broadcast") continue;
+
+          // Se for mensagem de grupo (@g.us): nunca responde, mas autodetecta o grupo da equipe
+          if (remoteJid.endsWith("@g.us")) {
+            if (!jidGrupoNotificacoesCache) {
+              try {
+                const meta = await sock?.groupMetadata(remoteJid);
+                const subj = meta?.subject || "";
+                const subjNorm = subj.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+                if (subjNorm.includes("elaine") || subjNorm.includes("equipe") || subjNorm.includes("barbeiro")) {
+                  definirGrupoNotificacoesManual(remoteJid, subj);
+                  console.log(`[GRUPO ELAINE.IA] Grupo oficial autodetectado com sucesso: "${subj}" (${remoteJid})`);
+                }
+              } catch (e) {}
+            }
+            continue;
+          }
 
           const telLimpo = remoteJid.replace(/[^0-9]/g, "");
           const timestampMsg = Number(msg.messageTimestamp) * 1000 || Date.now();
@@ -2658,7 +2682,12 @@ async function processarMensagemRobo(
 
     // 2.2. Compartilha o alerta no grupo oficial da equipe "Elaine.IA" MARCANDO o barbeiro (@barbeiro)
     try {
-      const grupoJid = await obterGrupoNotificacoesJid();
+      let grupoJid = await obterGrupoNotificacoesJid();
+      if (!grupoJid && sock) {
+        const sync = await sincronizarGrupoElaine(true);
+        if (sync?.jid) grupoJid = sync.jid;
+      }
+
       if (grupoJid && sock) {
         const horaAvisoGrupo = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
         const ddiBarbeiro = numBarbeiro;
@@ -2673,7 +2702,9 @@ async function processarMensagemRobo(
           text: fraseInformativo,
           mentions: jidBarbeiroMencao ? [jidBarbeiroMencao] : []
         });
-        console.log(`[ALERTA GRUPO] Notificação do barbeiro @${ddiBarbeiro} (${barbeiroAlvo.nome}) compartilhada no grupo Elaine.IA com menção oficial!`);
+        console.log(`[ALERTA GRUPO] Notificação do barbeiro @${ddiBarbeiro} (${barbeiroAlvo.nome}) compartilhada no grupo ${grupoJid} com menção oficial!`);
+      } else {
+        console.warn("[ALERTA GRUPO] Não foi possível encontrar o grupo Elaine.IA para envio do informativo.");
       }
     } catch (errGrupo) {
       console.error("[ALERTA GRUPO] Falha ao compartilhar alerta no grupo Elaine.IA:", errGrupo);
