@@ -2598,17 +2598,22 @@ async function processarMensagemRobo(
     const barbeiroJid = numBarbeiro ? `${numBarbeiro}@s.whatsapp.net` : null;
     let alertaEnviadoComSucesso = false;
 
-    if (barbeiroJid && barbeiroJid !== remoteJid) {
-      const horaAviso = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
-      const detalheMsg = extraInfo?.audioOriginal
-        ? `🎙️ [Áudio do Cliente]: "${extraInfo.transcricaoAudio || texto}"`
-        : `"${textoDoAtraso}"`;
+    const horaAviso = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+    const detalheMsg = extraInfo?.audioOriginal
+      ? `🎙️ [Áudio do Cliente]: ${extraInfo.transcricaoAudio || texto}`
+      : textoDoAtraso;
 
-      const msgAlertaBarbeiro = `🔔 *ALERTA DE ATRASO - CLIENTE A CAMINHO!* 💈\n\nOlá, *${barbeiroAlvo.nome}*! O cliente *${nomeCliente}* avisou que teve um imprevisto/atraso e está a caminho:\n\n💬 *Mensagem do cliente:* ${detalheMsg}\n📱 *WhatsApp do Cliente:* https://wa.me/${telefoneRealCliente}\n⏰ *Horário do aviso:* ${horaAviso}\n\n_Aviso automático gerado pela Elaine.IA para sua organização na cadeira._`;
+    const numClienteLimpo = String(telefoneRealCliente || remoteJid).replace(/\D/g, "");
+    const telClienteLink = numClienteLimpo.length <= 11 && !numClienteLimpo.startsWith("55") ? `55${numClienteLimpo}` : numClienteLimpo;
+    const telClienteFormatado = formatarTelefoneBR(telClienteLink);
+
+    // 2.1. Disparo no WhatsApp particular/profissional do barbeiro
+    if (barbeiroJid && barbeiroJid !== remoteJid) {
+      const msgAlertaBarbeiro = `🔔 *NOTIFICAÇÃO DE CLIENTE - ${ehAtrasoExplicito ? "ATRASO / CHEGADA" : "SOLICITAÇÃO DE ATENDIMENTO"}!* 💈\n\nOlá, *${barbeiroAlvo.nome}*! O cliente *${nomeCliente}* te mandou a seguinte mensagem e deseja falar com você:\n\n💬 "${detalheMsg}"\n📱 *WhatsApp do Cliente:* ${telClienteFormatado} (https://wa.me/${telClienteLink})\n⏰ *Horário do aviso:* ${horaAviso}\n\n_Aviso automático gerado pela Elaine.IA para sua organização na cadeira._`;
 
       try {
         await enviarMensagemDoBot(barbeiroJid, { text: msgAlertaBarbeiro });
-        console.log(`[ALERTA BARBEIRO] Notificação de atraso enviada com sucesso para ${barbeiroAlvo.nome} (${barbeiroJid})`);
+        console.log(`[ALERTA BARBEIRO] Notificação enviada com sucesso para ${barbeiroAlvo.nome} (${barbeiroJid})`);
         alertaEnviadoComSucesso = true;
         ultimosAlertasPorCliente.set(remoteJid, agoraAlerta);
         const historicoAtualizado = [...(ultimosAlertasPorBarbeiro.get(barbeiroJid) || []).filter(t => agoraAlerta - t < JANELA_HORA_BARBEIRO_MS), agoraAlerta];
@@ -2616,39 +2621,45 @@ async function processarMensagemRobo(
       } catch (errAlerta) {
         console.error(`[ALERTA BARBEIRO] Falha ao enviar alerta para ${barbeiroJid}:`, errAlerta);
       }
+    }
 
-      // 2.2. Compartilha o alerta simultaneamente no grupo oficial da equipe "Elaine.IA"
-      try {
-        const grupoJid = await obterGrupoNotificacoesJid();
-        if (grupoJid) {
-          const horaAvisoGrupo = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
-          const tituloAlerta = ehAtrasoExplicito
-            ? `🔔 *INFORMATIVO - ATRASO / CHEGADA PARA: ${barbeiroAlvo.nome.toUpperCase()}!* 💈`
-            : `🔔 *SOLICITAÇÃO DE ATENDIMENTO - BARBEIRO: ${barbeiroAlvo.nome.toUpperCase()}!* 💈`;
+    // 2.2. Compartilha o alerta no grupo oficial da equipe "Elaine.IA" MARCANDO o barbeiro (@barbeiro)
+    try {
+      const grupoJid = await obterGrupoNotificacoesJid();
+      if (grupoJid && sock) {
+        const horaAvisoGrupo = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+        const ddiBarbeiro = numBarbeiro;
+        const jidBarbeiroMencao = ddiBarbeiro ? `${ddiBarbeiro}@s.whatsapp.net` : null;
 
-          const msgAlertaGrupo = `${tituloAlerta}\n\nO cliente *${nomeCliente}* avisou:\n💬 *Mensagem do cliente:* ${detalheMsg}\n📱 *WhatsApp do Cliente:* https://wa.me/${telefoneRealCliente}\n⏰ *Horário do aviso:* ${horaAvisoGrupo}\n\n_Informativo compartilhado aqui no grupo caso o ${nomeBarbeiroExibicao} esteja na cadeira cortando cabelo._`;
-          await enviarMensagemDoBot(grupoJid, { text: msgAlertaGrupo });
-          console.log(`[ALERTA GRUPO] Notificação do barbeiro ${barbeiroAlvo.nome} compartilhada no grupo Elaine.IA (${grupoJid})`);
-        }
-      } catch (errGrupo) {
-        console.error("[ALERTA GRUPO] Falha ao compartilhar alerta no grupo Elaine.IA:", errGrupo);
+        const mencaoTexto = jidBarbeiroMencao ? `@${ddiBarbeiro}` : `*${barbeiroAlvo.nome.toUpperCase()}*`;
+        const fraseInformativo = ehAtrasoExplicito
+          ? `🔔 ${mencaoTexto} - O cliente *${nomeCliente}* te mandou a seguinte mensagem e deseja falar com você sobre o horário:\n\n💬 "${detalheMsg}"\n\n📱 *WhatsApp do Cliente:* ${telClienteFormatado}\n🔗 *Conversa Direta:* https://wa.me/${telClienteLink}\n⏰ *Horário do Aviso:* ${horaAvisoGrupo}\n\n_Informativo compartilhado no grupo caso o ${nomeBarbeiroExibicao} esteja na cadeira cortando cabelo._`
+          : `🔔 ${mencaoTexto} - O cliente *${nomeCliente}* te mandou a seguinte mensagem e deseja falar com você:\n\n💬 "${detalheMsg}"\n\n📱 *WhatsApp do Cliente:* ${telClienteFormatado}\n🔗 *Conversa Direta:* https://wa.me/${telClienteLink}\n⏰ *Horário da Solicitação:* ${horaAvisoGrupo}\n\n_Informativo compartilhado no grupo caso o ${nomeBarbeiroExibicao} esteja ocupado na cadeira cortando cabelo._`;
+
+        await sock.sendMessage(grupoJid, {
+          text: fraseInformativo,
+          mentions: jidBarbeiroMencao ? [jidBarbeiroMencao] : []
+        });
+        console.log(`[ALERTA GRUPO] Notificação do barbeiro @${ddiBarbeiro} (${barbeiroAlvo.nome}) compartilhada no grupo Elaine.IA com menção oficial!`);
       }
+    } catch (errGrupo) {
+      console.error("[ALERTA GRUPO] Falha ao compartilhar alerta no grupo Elaine.IA:", errGrupo);
     }
 
     // 3. Ativa atendimento humano no painel da barbearia
     ativarPausaAtendimentoHumano(
       remoteJid,
-      `Atraso comunicado diretamente ao barbeiro ${nomeBarbeiroExibicao}`,
+      `${ehAtrasoExplicito ? "Atraso comunicado" : "Solicitação direcionada"} ao barbeiro ${nomeBarbeiroExibicao}`,
       nomeCliente,
       telefoneRealCliente
     );
 
     // 4. Resposta calorosa, formal, amigável e respeitosa da Elaine.IA ao cliente
     let respostaCliente = "";
-    if (alertaEnviadoComSucesso) {
-      respostaCliente = `Perfeito, *${nomeCliente}*! Já acabei de enviar um alerta diretamente no WhatsApp do *${nomeBarbeiroExibicao}* avisando sobre o seu horário e que você está a caminho! 🔔💈\n\nComo ele atende com hora marcada e pode estar atendendo na cadeira, ele já está ciente da sua chegada. Pode vir com calma e tranquilidade!\n\nSe precisar remarcar para outro dia ou ver novos horários sem fila, nosso Booksy está sempre à disposição:\n👉 *${linkBooksy}* ✂️`;
+    if (ehAtrasoExplicito) {
+      respostaCliente = `Perfeito, *${nomeCliente}*! Já enviei um alerta diretamente no WhatsApp do *${nomeBarbeiroExibicao}* e avisei a equipe no grupo da barbearia sobre o seu horário! 🔔💈\n\nComo ele atende com hora marcada e pode estar atendendo na cadeira, ele já está ciente da sua chegada. Pode vir com calma e tranquilidade!\n\nSe preferir remarcar para outro dia ou ver novos horários sem fila:\n👉 *${linkBooksy}* ✂️`;
     } else {
-      respostaCliente = `Perfeito, *${nomeCliente}*! Já registrei seu aviso diretamente no nosso painel de atendimento e notifiquei o *${nomeBarbeiroExibicao}*! 🔔💈\n\nEle já está ciente da sua chegada. Pode vir com calma e tranquilidade! Se preferir remarcar para outro dia:\n👉 *${linkBooksy}* ✂️`;
+      respostaCliente = `Perfeito, *${nomeCliente}*! Já avisei o *${nomeBarbeiroExibicao}* no WhatsApp dele e marquei ele diretamente no grupo da nossa equipe avisando que você deseja falar com ele! 🔔💈\n\nEle te responderá assim que liberar da cadeira. Se quiser conferir a disponibilidade e agendar pelo Booksy:\n👉 *${linkBooksy}* ✂️`;
     }
 
     await enviarRespostaHumanizada(respostaCliente);
@@ -2658,7 +2669,7 @@ async function processarMensagemRobo(
       ultimaMensagem: respostaCliente,
       ultimoRemetente: "IA",
       status: "HUMANO",
-      motivoPausa: `Atraso comunicado ao barbeiro ${nomeBarbeiroExibicao}`
+      motivoPausa: `Mensagem direcionada ao barbeiro ${nomeBarbeiroExibicao}`
     });
   };
 
