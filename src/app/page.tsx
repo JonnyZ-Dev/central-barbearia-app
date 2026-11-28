@@ -161,6 +161,12 @@ export default function Dashboard() {
   const [dadosTabela, setDadosTabela] = useState<{ columns: string[]; rows: any[] }>({ columns: [], rows: [] });
   const [carregandoTabela, setCarregandoTabela] = useState(false);
 
+  // Estados do Canal da Equipe (Grupo Elaine.IA no WhatsApp)
+  const [grupoElaine, setGrupoElaine] = useState<{ jid: string | null; nome: string | null }>({ jid: null, nome: null });
+  const [listaGruposWhats, setListaGruposWhats] = useState<Array<{ id: string; subject: string; participantsCount: number }>>([]);
+  const [carregandoGrupos, setCarregandoGrupos] = useState<boolean>(false);
+  const [grupoSelecionadoManual, setGrupoSelecionadoManual] = useState<string>("");
+
   // Estados de Autenticação / Proteção de Acesso
   const [autenticado, setAutenticado] = useState(false);
   const [verificandoAuth, setVerificandoAuth] = useState(true);
@@ -355,6 +361,12 @@ export default function Dashboard() {
         json.config.horario_funcionamento = "• Segunda-feira: 10h às 19h\n• Terça a Quinta: 10h às 21h\n• Sexta e Sábado: 09h às 21h\n• Domingo: Fechado";
       }
       setData(json);
+      if (json.config?.id_grupo_notificacoes) {
+        setGrupoElaine({
+          jid: json.config.id_grupo_notificacoes,
+          nome: json.config.nome_grupo_notificacoes || "Elaine.IA"
+        });
+      }
       if (json.planos?.length > 0 && !formMensalista.plano_id) {
         const p0 = json.planos[0];
         const hoje = new Date();
@@ -423,6 +435,7 @@ export default function Dashboard() {
   useEffect(() => {
     if (activeTab === "config") {
       checarAtualizacoes(true);
+      carregarGruposWhatsApp(true);
     }
   }, [activeTab]);
 
@@ -550,6 +563,53 @@ export default function Dashboard() {
       mostrarFeedback("Erro ao conectar com o servidor: " + e.message, "error");
     } finally {
       setAcaoConversaLoading(null);
+    }
+  };
+
+  // Canal da Equipe (Grupo Elaine.IA no WhatsApp)
+  const carregarGruposWhatsApp = async (silencioso = false) => {
+    try {
+      if (!silencioso) setCarregandoGrupos(true);
+      const res = await fetch("/api/whatsapp/grupos");
+      const json = await res.json();
+      if (json.success) {
+        if (json.grupoAtivo) {
+          setGrupoElaine(json.grupoAtivo);
+        }
+        if (Array.isArray(json.grupos)) {
+          setListaGruposWhats(json.grupos);
+        }
+        if (!silencioso && json.grupoAtivo?.jid) {
+          mostrarFeedback(`Grupo "${json.grupoAtivo.nome || 'Elaine.IA'}" sincronizado com sucesso!`);
+        }
+      }
+    } catch (e) {
+      // Falha silenciosa
+    } finally {
+      if (!silencioso) setCarregandoGrupos(false);
+    }
+  };
+
+  const vincularGrupoManual = async (jid: string, nome: string) => {
+    try {
+      setCarregandoGrupos(true);
+      const res = await fetch("/api/whatsapp/grupos", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jid, nome })
+      });
+      const json = await res.json();
+      if (json.success) {
+        mostrarFeedback(json.message || "Grupo vinculado com sucesso!");
+        setGrupoElaine({ jid, nome });
+        await carregarGruposWhatsApp(true);
+      } else {
+        mostrarFeedback(json.error || "Erro ao vincular grupo", "error");
+      }
+    } catch (e: any) {
+      mostrarFeedback("Erro ao vincular grupo: " + e.message, "error");
+    } finally {
+      setCarregandoGrupos(false);
     }
   };
 
@@ -3019,7 +3079,7 @@ export default function Dashboard() {
 
                             {/* Tags adicionais úteis */}
                             {variaveisGlobais
-                              .filter(g => !variaveis.map(v => v.trim()).includes(g))
+                              .filter(g => !variaveis.map((v: string) => v.trim()).includes(g))
                               .slice(0, 6)
                               .map((tag) => (
                                 <button
@@ -3971,6 +4031,125 @@ export default function Dashboard() {
                       <li><strong className="text-zinc-200">Fallback Automático:</strong> Se a IA demorar mais de 4,5s, o robô responde instantaneamente pelas palavras-chave tradicionais (Booksy, tabela de preços, endereço, Pix).</li>
                       <li><strong className="text-zinc-200">Memória de Conversa:</strong> Lembra das últimas 6 mensagens trocadas com cada cliente para manter o contexto fluído.</li>
                       <li><strong className="text-zinc-200">Prioridade aos Comandos:</strong> Os comandos <code>#menu</code>, <code>#sair</code>, <code>#iniciar</code> e <code>#ativar</code> têm prioridade máxima.</li>
+                    </ul>
+                  </div>
+                </div>
+              )}
+
+              {/* CARD: CANAL DA EQUIPE NO WHATSAPP (GRUPO ELAINE.IA) */}
+              {(subTabConfig === "todas" || subTabConfig === "ia" || subTabConfig === "automacoes") && (
+                <div className="p-6 bg-gradient-to-br from-zinc-950 via-zinc-900/90 to-zinc-950 border border-emerald-500/40 rounded-3xl space-y-5 shadow-xl shadow-emerald-500/5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-zinc-800/80">
+                    <div className="flex items-center gap-3">
+                      <div className="p-2.5 bg-emerald-500/10 rounded-2xl border border-emerald-500/20 text-emerald-400">
+                        <Users className="w-5 h-5 text-emerald-400" />
+                      </div>
+                      <div>
+                        <h4 className="font-extrabold text-base text-white flex items-center gap-2">
+                          Canal da Equipe (Grupo Elaine.IA no WhatsApp)
+                          <span className="text-[10px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-2.5 py-0.5 rounded-full font-mono font-bold uppercase">
+                            Notificações & Comprovantes Pix
+                          </span>
+                        </h4>
+                        <p className="text-xs text-zinc-400">
+                          Encaminhamento de comprovantes, atrasos e avisos de clientes para os barbeiros
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => carregarGruposWhatsApp()}
+                        disabled={carregandoGrupos}
+                        className="flex items-center gap-1.5 px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 active:scale-95 text-zinc-200 text-xs font-semibold rounded-xl border border-zinc-700 transition"
+                        title="Buscar grupos do WhatsApp conectados"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 text-emerald-400 ${carregandoGrupos ? "animate-spin" : ""}`} />
+                        <span>{carregandoGrupos ? "Sincronizando..." : "Sincronizar Grupos"}</span>
+                      </button>
+                      <span className={`text-[10px] px-2.5 py-1 rounded-full font-bold border ${
+                        grupoElaine?.jid
+                          ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30"
+                          : "bg-amber-500/10 text-amber-400 border-amber-500/30"
+                      }`}>
+                        {grupoElaine?.jid ? `● Conectado: ${grupoElaine.nome || "Elaine.IA"}` : "○ Procurando Grupo Elaine.IA"}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Informações de status do grupo */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="p-4 bg-zinc-900/80 border border-zinc-800 rounded-2xl space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-zinc-400 uppercase tracking-wider">Grupo Oficial Vinculado</span>
+                        {grupoElaine?.jid && (
+                          <span className="text-[10px] font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded-md">
+                            Ativo
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-sm font-extrabold text-white flex items-center gap-2">
+                        <MessageSquare className="w-4 h-4 text-emerald-400" />
+                        <span>{grupoElaine?.nome || "Elaine.IA"}</span>
+                      </div>
+                      <div className="text-[11px] font-mono text-zinc-500 break-all">
+                        {grupoElaine?.jid ? `ID: ${grupoElaine.jid}` : "Nenhum ID salvo ainda. A detecção ocorre automaticamente ao conectar ou clicando em sincronizar."}
+                      </div>
+                    </div>
+
+                    <div className="p-4 bg-zinc-900/80 border border-zinc-800 rounded-2xl space-y-2">
+                      <span className="text-xs font-bold text-zinc-400 uppercase tracking-wider">Vincular Outro Grupo Detectado</span>
+                      <div className="flex items-center gap-2 mt-1">
+                        <select
+                          value={grupoSelecionadoManual}
+                          onChange={(e) => setGrupoSelecionadoManual(e.target.value)}
+                          className="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white focus:border-emerald-500 outline-none"
+                        >
+                          <option value="">Selecione um grupo ({listaGruposWhats.length} encontrados)</option>
+                          {listaGruposWhats.map((g) => (
+                            <option key={g.id} value={g.id}>
+                              {g.subject} ({g.participantsCount || "?"} participantes)
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={!grupoSelecionadoManual || carregandoGrupos}
+                          onClick={() => {
+                            const grp = listaGruposWhats.find(g => g.id === grupoSelecionadoManual);
+                            if (grp) vincularGrupoManual(grp.id, grp.subject);
+                          }}
+                          className="px-3 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-bold rounded-xl transition"
+                        >
+                          Vincular
+                        </button>
+                      </div>
+                      <p className="text-[11px] text-zinc-500">
+                        Caso tenha criado o grupo com outro nome, você pode selecioná-lo acima.
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Regras e Funcionamento do Canal */}
+                  <div className="p-3.5 bg-zinc-950/80 rounded-xl border border-zinc-800/80 text-xs text-zinc-400 leading-relaxed space-y-2">
+                    <div className="flex items-center gap-1.5 font-bold text-emerald-300">
+                      <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                      <span>Regras de Operação no Grupo da Barbearia:</span>
+                    </div>
+                    <ul className="list-disc list-inside space-y-1.5 text-[11px] text-zinc-400">
+                      <li>
+                        <strong className="text-zinc-200">Zero Respostas no Grupo:</strong> A Elaine.IA <span className="text-amber-300 font-semibold">NUNCA</span> responde ou envia mensagens de conversa no grupo. A equipe conversa normalmente sem o robô atrapalhar.
+                      </li>
+                      <li>
+                        <strong className="text-zinc-200">Comprovantes Pix & Fotos:</strong> Quando um cliente envia foto/comprovante Pix no WhatsApp privado, a Elaine faz o download da imagem e encaminha imediatamente para o grupo com o nome do cliente e link direto para conferência rápida.
+                      </li>
+                      <li>
+                        <strong className="text-zinc-200">Avisos de Atrasos & Chegadas:</strong> Se o cliente avisar que vai atrasar ou que já chegou, a Elaine avisa o barbeiro no privado e também posta um alerta no grupo da equipe.
+                      </li>
+                      <li>
+                        <strong className="text-zinc-200">Solicitação para Falar com Barbeiro:</strong> Quando o cliente pede para falar com um profissional específico (ex: Erick, Gabriel), além de notificar no celular do barbeiro, o alerta vai no grupo para que qualquer pessoa do salão possa avisá-lo na cadeira.
+                      </li>
                     </ul>
                   </div>
                 </div>

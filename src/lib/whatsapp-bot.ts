@@ -69,6 +69,113 @@ const clientesAguardandoBarbeiroAtraso = new Map<string, {
   textoOriginal: string;
 }>();
 
+// =========================================================================
+// CANAL OFICIAL DA EQUIPE (GRUPO ELAINE.IA NO WHATSAPP)
+// Canal exclusivo para envio de notificações, alertas de atraso, avisos e comprovantes.
+// A IA NUNCA responde a nenhuma mensagem enviada dentro de grupos.
+// =========================================================================
+let jidGrupoNotificacoesCache: string | null = null;
+let nomeGrupoNotificacoesCache: string | null = null;
+
+export async function obterGrupoNotificacoesJid(): Promise<string | null> {
+  // 1. Checa cache na memória
+  if (jidGrupoNotificacoesCache) return jidGrupoNotificacoesCache;
+
+  // 2. Checa configuração persistida no SQLite
+  try {
+    const db = getDb();
+    const cfg: any = db.prepare("SELECT id_grupo_notificacoes, nome_grupo_notificacoes FROM configuracoes WHERE id = 'default'").get();
+    if (cfg?.id_grupo_notificacoes) {
+      jidGrupoNotificacoesCache = cfg.id_grupo_notificacoes;
+      nomeGrupoNotificacoesCache = cfg.nome_grupo_notificacoes || "Elaine.IA";
+      return jidGrupoNotificacoesCache;
+    }
+  } catch (e) {}
+
+  // 3. Se ainda não encontrado, busca ativamente nos grupos do WhatsApp via Baileys
+  if (!sock) return null;
+  try {
+    const grupos = await (sock as any).groupFetchAllParticipating();
+    if (grupos) {
+      for (const [jid, meta] of Object.entries(grupos as Record<string, any>)) {
+        const nome = (meta?.subject || "").trim();
+        if (nome.toLowerCase().includes("elaine")) {
+          jidGrupoNotificacoesCache = jid;
+          nomeGrupoNotificacoesCache = nome;
+          console.log(`[GRUPO ELAINE.IA] Grupo oficial identificado automaticamente: "${nome}" (${jid})`);
+          try {
+            const db = getDb();
+            db.prepare("UPDATE configuracoes SET id_grupo_notificacoes = ?, nome_grupo_notificacoes = ? WHERE id = 'default'").run(jid, nome);
+          } catch (e) {}
+          return jid;
+        }
+      }
+    }
+  } catch (err: any) {
+    console.warn("[GRUPO ELAINE.IA] Erro ao buscar grupos no WhatsApp:", err.message);
+  }
+  return null;
+}
+
+export function definirGrupoNotificacoesManual(jid: string, nome: string = "Elaine.IA") {
+  jidGrupoNotificacoesCache = jid;
+  nomeGrupoNotificacoesCache = nome;
+  try {
+    const db = getDb();
+    db.prepare("UPDATE configuracoes SET id_grupo_notificacoes = ?, nome_grupo_notificacoes = ? WHERE id = 'default'").run(jid, nome);
+    console.log(`[GRUPO ELAINE.IA] Grupo de notificações definido manualmente: "${nome}" (${jid})`);
+  } catch (e) {}
+}
+
+export async function listarGruposWhatsApp(): Promise<any[]> {
+  if (!sock) return [];
+  try {
+    const grupos = await (sock as any).groupFetchAllParticipating();
+    if (!grupos) return [];
+    return Object.entries(grupos).map(([jid, meta]: [string, any]) => ({
+      jid,
+      nome: meta?.subject || "Grupo sem nome",
+      participantes: meta?.participants?.length || 0,
+      criacao: meta?.creation ? meta.creation * 1000 : null
+    }));
+  } catch (err: any) {
+    console.warn("[WHATSAPP GRUPOS] Erro ao listar grupos:", err.message);
+    return [];
+  }
+}
+
+export async function sincronizarGrupoElaine(): Promise<{ jid: string; nome: string } | null> {
+  const jid = await obterGrupoNotificacoesJid();
+  if (jid) {
+    return {
+      jid,
+      nome: nomeGrupoNotificacoesCache || "Elaine.IA"
+    };
+  }
+  return null;
+}
+
+export function ehMensagemDePagamentoPix(texto: string): boolean {
+  if (!texto) return false;
+  const t = texto.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  return (
+    t.includes("fiz o pix") ||
+    t.includes("mandei o pix") ||
+    t.includes("enviei o pix") ||
+    t.includes("ja paguei") ||
+    t.includes("ja fiz o pix") ||
+    t.includes("pago no pix") ||
+    t.includes("segue o comprovante") ||
+    t.includes("comprovante em anexo") ||
+    t.includes("comprovante do pix") ||
+    t.includes("ta pago") ||
+    t.includes("tá pago") ||
+    t.includes("pix enviado") ||
+    t.includes("transferencia feita") ||
+    t.includes("transferência feita")
+  );
+}
+
 // Cache oficial para retries do Baileys persistente na RAM (sobrevive a reconexões do socket)
 const msgRetryCounterCache = new NodeCache({ stdTTL: 3600, useClones: false }) as any;
 const placeholderResendCache = new NodeCache({ stdTTL: 3600, useClones: false }) as any;
@@ -1318,6 +1425,7 @@ export async function iniciarWhatsAppBot() {
         try { carregarAtendimentosDoBanco(); } catch (e) {}
         setTimeout(() => {
           sincronizarLidsMensalistas().catch(() => {});
+          obterGrupoNotificacoesJid().catch(() => {});
         }, 1500);
 
         // Disparar checagem de lembretes de renovação após 8 segundos
@@ -1352,6 +1460,25 @@ export async function iniciarWhatsAppBot() {
             WHERE replace(replace(replace(replace(replace(whatsapp, '(', ''), ')', ''), '-', ''), ' ', ''), '+', '') LIKE ?
           `).run(lid, `%${telLimpo.slice(-8)}%`);
           console.log(`[BOT SHARE] Número recebido via protocolo: LID ${lid} -> Tel ${telLimpo}`);
+        }
+      } catch (e) {}
+    });
+
+    // Atualização automática de grupos do WhatsApp (detecta alteração de nome ou inclusão no grupo Elaine.IA)
+    sock.ev.on("groups.update", async (updates: any) => {
+      try {
+        for (const u of updates) {
+          if (u.subject && u.subject.toLowerCase().includes("elaine")) {
+            definirGrupoNotificacoesManual(u.id, u.subject);
+          }
+        }
+      } catch (e) {}
+    });
+
+    sock.ev.on("group-participants.update", async () => {
+      try {
+        if (!jidGrupoNotificacoesCache) {
+          await obterGrupoNotificacoesJid();
         }
       } catch (e) {}
     });
@@ -1475,9 +1602,11 @@ export async function iniciarWhatsAppBot() {
             // CANCELA IMEDIATAMENTE QUALQUER RESPOSTA PENDENTE NO BUFFER/TIMER DO ROBÔ PARA ESTE CLIENTE
             if (chatBuffers.has(remoteJid)) {
               const cb = chatBuffers.get(remoteJid);
-              if (cb?.timer) clearTimeout(cb.timer);
-              cb.mensagens = [];
-              cb.processando = false;
+              if (cb) {
+                if (cb.timer) clearTimeout(cb.timer);
+                cb.mensagens = [];
+                cb.processando = false;
+              }
             }
 
             // Qualquer mensagem digitada pelo atendente no celular ou WhatsApp Web ATIVA/RENOVA a pausa de 30 minutos
@@ -2019,14 +2148,15 @@ async function processarMensagemRobo(
          WHERE m.status = 'ATIVO' AND (LOWER(m.nome) LIKE ? OR LOWER(m.nome) LIKE ?)`
       ).all(`${primeiroNomePush}%`, `% ${primeiroNomePush}%`) as any || [];
 
-      if (candidatos.length === 1) {
-        mensalista = candidatos[0];
+      if (candidatos.length === 1 && candidatos[0]) {
+        const mEncontrado: any = candidatos[0];
+        mensalista = mEncontrado;
         try {
-          db.prepare("UPDATE mensalistas SET whatsapp_lid = ? WHERE id = ?").run(remoteJid, mensalista.id);
-          const telMens = String(mensalista.whatsapp).replace(/\D/g, "");
+          db.prepare("UPDATE mensalistas SET whatsapp_lid = ? WHERE id = ?").run(remoteJid, mEncontrado.id);
+          const telMens = String(mEncontrado.whatsapp).replace(/\D/g, "");
           lidToPhoneMap.set(remoteJid, telMens);
           lidToPhoneMap.set(numeroLimpo, telMens);
-          console.log(`[BOT VINCULO POR NOME] LID ${remoteJid} vinculado ao mensalista ${mensalista.nome} via pushName "${extraInfo.pushName}"`);
+          console.log(`[BOT VINCULO POR NOME] LID ${remoteJid} vinculado ao mensalista ${mEncontrado.nome} via pushName "${extraInfo.pushName}"`);
         } catch (e) {}
       }
     }
@@ -2279,13 +2409,59 @@ async function processarMensagemRobo(
   }
 
   // =========================================================================
-  // 3. SE O CLIENTE ENVIOU IMAGEM / FOTO / COMPROVANTE (sem texto):
-  // Informa com transparência que é assistente de texto e salva para os barbeiros
+  // 3. SE O CLIENTE ENVIOU IMAGEM / FOTO / COMPROVANTE (com ou sem legenda):
+  // Informa o cliente com delicadeza e encaminha imediatamente para o grupo oficial da equipe "Elaine.IA"
   // =========================================================================
-  if (extraInfo?.ehImagem && !texto) {
-    const respostaImagem = `Recebi sua imagem / foto, *${nomeCliente}*! 📸\n\nComo sou uma assistente virtual de texto, ainda não consigo visualizar fotos diretamente, mas já deixei salvo para os nossos barbeiros darem uma olhada! Se quiser garantir o seu horário para fazer esse estilo com a gente:\n👉 *${linkBooksy}* 💈`;
+  if (extraInfo?.ehImagem) {
+    const horaAviso = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+    const respostaImagem = `Recebi sua imagem / foto, *${nomeCliente}*! 📸✨\n\nComo sou uma assistente virtual de texto, já encaminhei o seu arquivo diretamente no grupo oficial da nossa equipe para os barbeiros conferirem!\n\nSe você enviou um comprovante de Pix ou pagamento, a equipe já está verificando. Caso queira garantir ou agendar seu próximo horário no Booksy:\n👉 *${linkBooksy}* 💈`;
     await enviarRespostaHumanizada(respostaImagem);
-    ativarPausaAtendimentoHumano(remoteJid, "Cliente enviou imagem / foto", extraInfo?.pushName, numeroLimpo);
+    ativarPausaAtendimentoHumano(remoteJid, "Cliente enviou imagem / foto / comprovante", extraInfo?.pushName, numeroLimpo);
+
+    // Encaminha a imagem/mídia com legenda completa para o grupo da equipe "Elaine.IA"
+    try {
+      const grupoJid = await obterGrupoNotificacoesJid();
+      if (grupoJid && sock) {
+        let bufferMidia: Buffer | null = null;
+        if (extraInfo.rawMsg) {
+          try {
+            bufferMidia = await downloadMediaMessage(
+              extraInfo.rawMsg,
+              "buffer",
+              {},
+              {
+                logger: pino({ level: "silent" }),
+                reuploadRequest: sock?.updateMediaMessage
+              }
+            );
+          } catch (e) {}
+        }
+
+        const legendaAlerta = `📸 *NOVO COMPROVANTE / FOTO ENVIADA PELO CLIENTE!* 💈\n\n👤 *Cliente:* ${nomeCliente}\n📱 *WhatsApp:* https://wa.me/${telefoneRealCliente}\n⏰ *Horário:* ${horaAviso}\n💬 *Legenda/Mensagem:* "${texto || "Sem legenda"}"\n\n_Foto enviada pelo cliente no WhatsApp da barbearia. Favor conferir o recebimento do Pix ou atendimento._`;
+
+        if (bufferMidia && bufferMidia.length > 0) {
+          if (extraInfo.rawMsg?.message?.documentMessage) {
+            const doc = extraInfo.rawMsg.message.documentMessage;
+            await sock.sendMessage(grupoJid, {
+              document: bufferMidia,
+              mimetype: doc.mimetype || "application/pdf",
+              fileName: doc.fileName || "comprovante.pdf",
+              caption: legendaAlerta
+            });
+          } else {
+            await sock.sendMessage(grupoJid, {
+              image: bufferMidia,
+              caption: legendaAlerta
+            });
+          }
+        } else {
+          await enviarMensagemDoBot(grupoJid, { text: legendaAlerta });
+        }
+        console.log(`[GRUPO ELAINE] Comprovante/foto de ${nomeCliente} enviado com sucesso para o grupo (${grupoJid})`);
+      }
+    } catch (errMidiaGrupo) {
+      console.error("[GRUPO ELAINE] Erro ao enviar comprovante para o grupo:", errMidiaGrupo);
+    }
     return;
   }
 
@@ -2294,12 +2470,26 @@ async function processarMensagemRobo(
     return;
   }
 
+  const tLimpoMsg = texto.toLowerCase().trim();
+
+  // Se o cliente enviou mensagem em texto informando que fez Pix / pagamento
+  if (ehMensagemDePagamentoPix(tLimpoMsg)) {
+    try {
+      const grupoJid = await obterGrupoNotificacoesJid();
+      if (grupoJid) {
+        const horaAviso = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+        const msgAvisoPix = `💳 *AVISO DE PIX ENVIADO PELO CLIENTE!* 💈\n\n👤 *Cliente:* ${nomeCliente}\n📱 *WhatsApp:* https://wa.me/${telefoneRealCliente}\n⏰ *Horário:* ${horaAviso}\n💬 *Mensagem do Cliente:* "${texto}"\n\n_Cliente informou no WhatsApp que realizou pagamento via Pix. Favor conferir no extrato da conta bancária._`;
+        await enviarMensagemDoBot(grupoJid, { text: msgAvisoPix });
+        console.log(`[GRUPO ELAINE] Aviso de Pix em texto de ${nomeCliente} enviado ao grupo (${grupoJid})`);
+      }
+    } catch (e) {}
+  }
+
   // =========================================================================
   // 3.8. TRATAMENTO INTELIGENTE DE ATRASOS, ESQUECIMENTO DE CORTE E ALERTAS PARA BARBEIROS
   // Pergunta com qual barbeiro o cliente agendou e envia alerta no WhatsApp do profissional
   // Respondendo de forma formal, amigável e respeitosa
   // =========================================================================
-  const tLimpoMsg = texto.toLowerCase().trim();
   const barbeirosAtivos: any[] = db.prepare("SELECT * FROM barbeiros WHERE ativo = 1").all() || [];
   const agoraAlerta = Date.now();
 
@@ -2347,6 +2537,23 @@ async function processarMensagemRobo(
         ultimosAlertasPorBarbeiro.set(barbeiroJid, historicoAtualizado);
       } catch (errAlerta) {
         console.error(`[ALERTA BARBEIRO] Falha ao enviar alerta para ${barbeiroJid}:`, errAlerta);
+      }
+
+      // 2.2. Compartilha o alerta simultaneamente no grupo oficial da equipe "Elaine.IA"
+      try {
+        const grupoJid = await obterGrupoNotificacoesJid();
+        if (grupoJid) {
+          const horaAvisoGrupo = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+          const tituloAlerta = ehAtrasoExplicito
+            ? `🔔 *INFORMATIVO - ATRASO / CHEGADA PARA: ${barbeiroAlvo.nome.toUpperCase()}!* 💈`
+            : `🔔 *SOLICITAÇÃO DE ATENDIMENTO - BARBEIRO: ${barbeiroAlvo.nome.toUpperCase()}!* 💈`;
+
+          const msgAlertaGrupo = `${tituloAlerta}\n\nO cliente *${nomeCliente}* avisou:\n💬 *Mensagem do cliente:* ${detalheMsg}\n📱 *WhatsApp do Cliente:* https://wa.me/${telefoneRealCliente}\n⏰ *Horário do aviso:* ${horaAvisoGrupo}\n\n_Informativo compartilhado aqui no grupo caso o ${nomeBarbeiroExibicao} esteja na cadeira cortando cabelo._`;
+          await enviarMensagemDoBot(grupoJid, { text: msgAlertaGrupo });
+          console.log(`[ALERTA GRUPO] Notificação do barbeiro ${barbeiroAlvo.nome} compartilhada no grupo Elaine.IA (${grupoJid})`);
+        }
+      } catch (errGrupo) {
+        console.error("[ALERTA GRUPO] Falha ao compartilhar alerta no grupo Elaine.IA:", errGrupo);
       }
     }
 

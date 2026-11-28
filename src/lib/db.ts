@@ -290,6 +290,8 @@ function initSchema(db: DatabaseSync) {
   try { db.exec(`ALTER TABLE configuracoes ADD COLUMN gemini_api_key TEXT;`); } catch (e) {}
   try { db.exec(`ALTER TABLE configuracoes ADD COLUMN gemini_ativo INTEGER DEFAULT 1;`); } catch (e) {}
   try { db.exec(`ALTER TABLE configuracoes ADD COLUMN gemini_prompt_personalizado TEXT;`); } catch (e) {}
+  try { db.exec(`ALTER TABLE configuracoes ADD COLUMN id_grupo_notificacoes TEXT;`); } catch (e) {}
+  try { db.exec(`ALTER TABLE configuracoes ADD COLUMN nome_grupo_notificacoes TEXT DEFAULT 'Elaine.IA';`); } catch (e) {}
   try { db.exec(`ALTER TABLE bot_mensagens ADD COLUMN ordem INTEGER DEFAULT 0;`); } catch (e) {}
   try { db.exec(`ALTER TABLE bot_mensagens ADD COLUMN gatilho TEXT;`); } catch (e) {}
 
