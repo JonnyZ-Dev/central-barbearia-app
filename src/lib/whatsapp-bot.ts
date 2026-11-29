@@ -597,7 +597,7 @@ export function encontrarBarbeiroPorTexto(texto: string, barbeirosAtivos: any[])
     const nomeLimpo = (b.nome || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
     const partes = nomeLimpo.split(/\s+/).filter((p: string) => p.length >= 3 && !["proprietario", "proprietaria", "barbeiro", "admin"].includes(p));
     for (const p of partes) {
-      if (t.includes(p) || (p === "erick" && (t.includes("eric") || t.includes("erik")))) {
+      if (t.includes(p) || (p === "erick" && (t.includes("eric") || t.includes("erik"))) || (p === "matheus" && t.includes("mateus")) || (p === "thiago" && t.includes("tiago"))) {
         return b;
       }
     }

@@ -5,8 +5,10 @@ export function mascaraTelefoneInput(valor: string): string {
   if (!valor) return "";
   let limpo = valor.replace(/\D/g, "");
 
-  // Se colar ou digitar DDI 55 com mais de 10 dígitos (ex: 5511999999999)
-  if (limpo.startsWith("55") && limpo.length > 11) {
+  // Se o usuário digitou ou colou começando com +55 ou 55 com mais de 11 dígitos
+  if (valor.trim().startsWith("+55") || (limpo.startsWith("55") && limpo.length >= 12)) {
+    limpo = limpo.slice(2);
+  } else if (limpo.startsWith("55") && limpo.length > 11) {
     limpo = limpo.slice(2);
   }
 

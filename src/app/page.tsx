@@ -3845,7 +3845,7 @@ export default function Dashboard() {
                       <label className="text-xs font-bold text-zinc-400 uppercase">Telefone Principal (WhatsApp)</label>
                       <input 
                         type="text" 
-                        maxLength={15}
+                        maxLength={25}
                         value={data?.config?.telefone_principal || ""}
                         onChange={(e) => setData({ ...data, config: { ...data.config, telefone_principal: mascaraTelefoneInput(e.target.value) } })}
                         placeholder="(11) 96012-9564"
@@ -4857,7 +4857,7 @@ export default function Dashboard() {
                 <input 
                   type="text" 
                   required
-                  maxLength={15}
+                  maxLength={25}
                   placeholder="(11) 99999-9999"
                   value={formMensalista.whatsapp}
                   onChange={(e) => setFormMensalista({ ...formMensalista, whatsapp: mascaraTelefoneInput(e.target.value) })}
@@ -5015,7 +5015,7 @@ export default function Dashboard() {
                 <input 
                   type="text" 
                   required
-                  maxLength={15}
+                  maxLength={25}
                   value={modalEditarMensalista.whatsapp}
                   onChange={(e) => setModalEditarMensalista({ ...modalEditarMensalista, whatsapp: mascaraTelefoneInput(e.target.value) })}
                   className="w-full mt-1 bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-sm text-white focus:border-amber-500 outline-none font-mono"
@@ -5387,7 +5387,7 @@ export default function Dashboard() {
                 <input 
                   type="text" 
                   required
-                  maxLength={15}
+                  maxLength={25}
                   placeholder="(11) 99999-9999"
                   value={formBarbeiro.telefone_whatsapp}
                   onChange={(e) => setFormBarbeiro({ ...formBarbeiro, telefone_whatsapp: mascaraTelefoneInput(e.target.value) })}

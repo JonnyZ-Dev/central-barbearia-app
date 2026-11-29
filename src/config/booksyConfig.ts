@@ -46,6 +46,9 @@ export const booksyConfig: BooksyConfig = {
 export const MAPEAMENTO_BARBEIROS_BOOKSY: Record<string, { booksyStaffId: string; nome: string }> = {
   'barbeiro-gabriel': { booksyStaffId: 'bk_101', nome: 'Gabriel' },
   'barbeiro-erick':   { booksyStaffId: 'bk_102', nome: 'Erick' },
+  'barbeiro-matheus': { booksyStaffId: 'bk_103', nome: 'Matheus' },
+  'barbeiro-thiago':  { booksyStaffId: 'bk_104', nome: 'Thiago' },
+  'barbeiro-bruno':   { booksyStaffId: 'bk_105', nome: 'Bruno' },
 };
 
 // ==============================================================================

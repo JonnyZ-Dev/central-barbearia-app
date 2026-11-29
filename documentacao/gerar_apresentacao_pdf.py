@@ -382,7 +382,7 @@ html_content = """<!DOCTYPE html>
           </div>
           <div class="cover-meta-item">
             <span class="lbl">Proprietário &amp; Equipe</span>
-            <span class="val">Gabriel (Proprietário) &amp; Erick</span>
+            <span class="val">Gabriel, Erick, Matheus, Thiago &amp; Bruno (5 Profissionais)</span>
           </div>
           <div class="cover-meta-item">
             <span class="lbl">Inteligência Artificial Oficial</span>
@@ -613,7 +613,7 @@ html_content = """<!DOCTYPE html>
         Foi estruturado um grupo no WhatsApp exclusivo para a equipe da GM Barbershop. Nele, a Elaine atua como uma secretária executiva digital:
         <ul class="check-list" style="margin-top: 6px;">
           <li><span class="bullet">✔</span> <strong>Comprovantes de Pagamento:</strong> Qualquer foto enviada pelo cliente é despachada para o grupo com o nome do cliente e link direto.</li>
-          <li><span class="bullet">✔</span> <strong>Avisos de Atraso e Chegada:</strong> A Elaine notifica no grupo <strong>mencionando @Gabriel ou @Erick</strong> com menção oficial do WhatsApp. Se o barbeiro estiver com o celular no bolso cortando cabelo, outro profissional no salão ouve e avisa!</li>
+          <li><span class="bullet">✔</span> <strong>Avisos de Atraso e Chegada:</strong> A Elaine notifica no grupo <strong>mencionando o barbeiro (@Gabriel, @Erick, @Matheus, @Thiago ou @Bruno)</strong> com menção oficial do WhatsApp. Se o barbeiro estiver com o celular no bolso cortando cabelo, outro profissional no salão ouve e avisa!</li>
           <li><span class="bullet">✔</span> <strong>Regra Anti-Spam:</strong> A Elaine <u>nunca</u> responde dentro do grupo, garantindo que o canal permaneça silencioso e exclusivo para alertas.</li>
         </ul>
       </div>
@@ -625,7 +625,7 @@ html_content = """<!DOCTYPE html>
         Muitos clientes relutam em baixar apps ou entrar em links. Pensando nisso, criamos o fluxo exclusivo:
         <div style="background: rgba(0,0,0,0.25); border-radius: 6px; padding: 8px 10px; margin-top: 6px; font-size: 11px; line-height: 1.45;">
           <strong>1. Identificação:</strong> O cliente diz <i>"marca pra mim"</i>, <i>"não sei usar o link"</i> ou <i>"tem horário hoje?"</i>.<br>
-          <strong>2. Pergunta Acolhedora:</strong> A Elaine pergunta: <i>"Sem problemas! Com qual barbeiro você prefere cortar (Gabriel ou Erick)? E qual dia/horário gostaria?"</i><br>
+          <strong>2. Pergunta Acolhedora:</strong> A Elaine pergunta: <i>"Sem problemas! Com qual barbeiro você prefere cortar (Gabriel, Erick, Matheus, Thiago ou Bruno)? E qual dia/horário gostaria?"</i><br>
           <strong>3. Alerta Duplo:</strong> Envia mensagem privada para o WhatsApp do barbeiro escolhido e publica no grupo com menção <code>@barbeiro</code>.<br>
           <strong>4. Conforto ao Cliente:</strong> Informa que o profissional já foi notificado no particular e no grupo e responderá assim que liberar da cadeira.
         </div>

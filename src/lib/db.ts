@@ -109,6 +109,26 @@ export function getDb(): DatabaseSync {
       }
     } catch (e) {}
 
+        // Atualização automática: sincroniza a equipe oficial dos 5 barbeiros reais da GM
+    try {
+      const barbeirosReais = [
+        { id: 'barbeiro-gabriel', nome: 'Gabriel (Proprietário)', tel: '(11) 99185-2257', tipo: 'ADMIN', email: 'gabriel@gmbarbershop.com' },
+        { id: 'barbeiro-erick',   nome: 'Erick',                 tel: '(11) 96320-7562', tipo: 'BARBEIRO', email: 'erick@gmbarbershop.com' },
+        { id: 'barbeiro-matheus', nome: 'Matheus',               tel: '(11) 98305-6344', tipo: 'BARBEIRO', email: 'matheus@gmbarbershop.com' },
+        { id: 'barbeiro-thiago',  nome: 'Thiago',                tel: '(11) 98482-2529', tipo: 'BARBEIRO', email: 'thiago@gmbarbershop.com' },
+        { id: 'barbeiro-bruno',   nome: 'Bruno',                 tel: '(11) 97171-5767', tipo: 'BARBEIRO', email: 'bruno@gmbarbershop.com' },
+      ];
+
+      for (const b of barbeirosReais) {
+        const existe: any = dbInstance.prepare("SELECT id FROM barbeiros WHERE id = ? OR nome LIKE ?").get(b.id, `%${b.nome.split(' ')[0]}%`);
+        if (existe) {
+          dbInstance.prepare("UPDATE barbeiros SET nome = ?, telefone_whatsapp = ?, tipo = ?, ativo = 1 WHERE id = ?").run(b.nome, b.tel, b.tipo, existe.id);
+        } else {
+          dbInstance.prepare("INSERT INTO barbeiros (id, nome, telefone_whatsapp, email, tipo, ativo) VALUES (?, ?, ?, ?, ?, 1)").run(b.id, b.nome, b.tel, b.email, b.tipo);
+        }
+      }
+    } catch (e) {}
+
     // Atualização automática: sincroniza o valor oficial do Corte para R$ 45,00 (tabela oficial GM / Booksy)
     try {
       dbInstance.prepare("UPDATE servicos SET preco = 45.00 WHERE id = 'serv-corte' OR (nome = 'Corte' AND categoria = 'Cabelo')").run();
@@ -761,10 +781,13 @@ export function popularDadosIniciaisGM(db: DatabaseSync) {
     );
   `).run();
 
-  // Barbeiros Reais da GM
+  // Barbeiros Reais da GM (Equipe oficial de 5 profissionais)
   const stmtB = db.prepare(`INSERT INTO barbeiros (id, nome, telefone_whatsapp, email, tipo, ativo) VALUES (?, ?, ?, ?, ?, 1)`);
-  stmtB.run('barbeiro-gabriel', 'Gabriel (Proprietário)', '(11) 96012-9564', 'gabriel@gmbarbershop.com', 'ADMIN');
-  stmtB.run('barbeiro-erick', 'Erick', '(11) 97848-5542', 'erick@gmbarbershop.com', 'BARBEIRO');
+  stmtB.run('barbeiro-gabriel', 'Gabriel (Proprietário)', '(11) 99185-2257', 'gabriel@gmbarbershop.com', 'ADMIN');
+  stmtB.run('barbeiro-erick', 'Erick', '(11) 96320-7562', 'erick@gmbarbershop.com', 'BARBEIRO');
+  stmtB.run('barbeiro-matheus', 'Matheus', '(11) 98305-6344', 'matheus@gmbarbershop.com', 'BARBEIRO');
+  stmtB.run('barbeiro-thiago', 'Thiago', '(11) 98482-2529', 'thiago@gmbarbershop.com', 'BARBEIRO');
+  stmtB.run('barbeiro-bruno', 'Bruno', '(11) 97171-5767', 'bruno@gmbarbershop.com', 'BARBEIRO');
 
   // Serviços Reais Catalogados da GM Barbershop (Sincronizados com o Booksy)
   const servicosGM = [
