@@ -109,30 +109,43 @@ export function getDb(): DatabaseSync {
       }
     } catch (e) {}
 
-        // Atualização automática: sincroniza a equipe oficial dos 5 barbeiros reais da GM
+    // Atualização única (idempotente): sincroniza a equipe oficial dos 5 barbeiros reais da GM
+    // Roda apenas uma vez para não sobrescrever edições futuras feitas pelo proprietário no painel.
     try {
-      const barbeirosReais = [
-        { id: 'barbeiro-gabriel', nome: 'Gabriel (Proprietário)', tel: '(11) 99185-2257', tipo: 'ADMIN', email: 'gabriel@gmbarbershop.com' },
-        { id: 'barbeiro-erick',   nome: 'Erick',                 tel: '(11) 96320-7562', tipo: 'BARBEIRO', email: 'erick@gmbarbershop.com' },
-        { id: 'barbeiro-matheus', nome: 'Matheus',               tel: '(11) 98305-6344', tipo: 'BARBEIRO', email: 'matheus@gmbarbershop.com' },
-        { id: 'barbeiro-thiago',  nome: 'Thiago',                tel: '(11) 98482-2529', tipo: 'BARBEIRO', email: 'thiago@gmbarbershop.com' },
-        { id: 'barbeiro-bruno',   nome: 'Bruno',                 tel: '(11) 97171-5767', tipo: 'BARBEIRO', email: 'bruno@gmbarbershop.com' },
-      ];
+      const jaMigrouEquipe = dbInstance.prepare("SELECT 1 FROM migracoes_aplicadas WHERE id = 'mig_equipe_5_barbeiros_2026_11_28'").get();
+      if (!jaMigrouEquipe) {
+        const barbeirosReais = [
+          { id: 'barbeiro-gabriel', nome: 'Gabriel (Proprietário)', tel: '(11) 99185-2257', tipo: 'ADMIN', email: 'gabriel@gmbarbershop.com' },
+          { id: 'barbeiro-erick',   nome: 'Erick',                 tel: '(11) 96320-7562', tipo: 'BARBEIRO', email: 'erick@gmbarbershop.com' },
+          { id: 'barbeiro-matheus', nome: 'Matheus',               tel: '(11) 98305-6344', tipo: 'BARBEIRO', email: 'matheus@gmbarbershop.com' },
+          { id: 'barbeiro-thiago',  nome: 'Thiago',                tel: '(11) 98482-2529', tipo: 'BARBEIRO', email: 'thiago@gmbarbershop.com' },
+          { id: 'barbeiro-bruno',   nome: 'Bruno',                 tel: '(11) 97171-5767', tipo: 'BARBEIRO', email: 'bruno@gmbarbershop.com' },
+        ];
 
-      for (const b of barbeirosReais) {
-        const existe: any = dbInstance.prepare("SELECT id FROM barbeiros WHERE id = ? OR nome LIKE ?").get(b.id, `%${b.nome.split(' ')[0]}%`);
-        if (existe) {
-          dbInstance.prepare("UPDATE barbeiros SET nome = ?, telefone_whatsapp = ?, tipo = ?, ativo = 1 WHERE id = ?").run(b.nome, b.tel, b.tipo, existe.id);
-        } else {
-          dbInstance.prepare("INSERT INTO barbeiros (id, nome, telefone_whatsapp, email, tipo, ativo) VALUES (?, ?, ?, ?, ?, 1)").run(b.id, b.nome, b.tel, b.email, b.tipo);
+        for (const b of barbeirosReais) {
+          const existe: any = dbInstance.prepare("SELECT id, telefone_whatsapp FROM barbeiros WHERE id = ? OR LOWER(nome) LIKE ?").get(b.id, `${b.nome.split(' ')[0].toLowerCase()}%`);
+          if (existe) {
+            const telLimpo = String(existe.telefone_whatsapp || "").replace(/\D/g, "");
+            // Só corrige telefone se ainda estiver com número legado de teste ou vazio
+            if (!telLimpo || telLimpo.endsWith("960129564") || telLimpo.endsWith("978485542")) {
+              dbInstance.prepare("UPDATE barbeiros SET nome = ?, telefone_whatsapp = ?, tipo = ?, ativo = 1 WHERE id = ?").run(b.nome, b.tel, b.tipo, existe.id);
+            }
+          } else {
+            dbInstance.prepare("INSERT INTO barbeiros (id, nome, telefone_whatsapp, email, tipo, ativo) VALUES (?, ?, ?, ?, ?, 1)").run(b.id, b.nome, b.tel, b.email, b.tipo);
+          }
         }
+        dbInstance.prepare("INSERT OR IGNORE INTO migracoes_aplicadas (id) VALUES ('mig_equipe_5_barbeiros_2026_11_28')").run();
       }
     } catch (e) {}
 
-    // Atualização automática: sincroniza o valor oficial do Corte para R$ 45,00 (tabela oficial GM / Booksy)
+    // Atualização única (idempotente): sincroniza o valor oficial do Corte para R$ 45,00 (tabela oficial GM / Booksy)
     try {
-      dbInstance.prepare("UPDATE servicos SET preco = 45.00 WHERE id = 'serv-corte' OR (nome = 'Corte' AND categoria = 'Cabelo')").run();
-      dbInstance.prepare("UPDATE bot_mensagens SET mensagem = REPLACE(mensagem, 'R$ 40,00', 'R$ 45,00') WHERE id = 'msg_cortes_infantis'").run();
+      const jaMigrouCorte = dbInstance.prepare("SELECT 1 FROM migracoes_aplicadas WHERE id = 'mig_corte_45_2026_11_28'").get();
+      if (!jaMigrouCorte) {
+        dbInstance.prepare("UPDATE servicos SET preco = 45.00 WHERE (id = 'serv-corte' OR (nome = 'Corte' AND categoria = 'Cabelo')) AND preco < 45").run();
+        dbInstance.prepare("UPDATE bot_mensagens SET mensagem = REPLACE(mensagem, 'R$ 40,00', 'R$ 45,00') WHERE id = 'msg_cortes_infantis'").run();
+        dbInstance.prepare("INSERT OR IGNORE INTO migracoes_aplicadas (id) VALUES ('mig_corte_45_2026_11_28')").run();
+      }
     } catch (e) {}
   }
 
@@ -145,6 +158,11 @@ export function saveDb() {
 
 function initSchema(db: DatabaseSync) {
   db.exec(`
+    CREATE TABLE IF NOT EXISTS migracoes_aplicadas (
+      id TEXT PRIMARY KEY,
+      aplicado_em DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
     CREATE TABLE IF NOT EXISTS configuracoes (
       id TEXT PRIMARY KEY,
       nome_barbearia TEXT NOT NULL,
