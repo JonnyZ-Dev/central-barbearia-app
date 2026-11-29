@@ -108,6 +108,12 @@ export function getDb(): DatabaseSync {
         dbInstance.prepare("UPDATE configuracoes SET horario_funcionamento = ? WHERE id = 'default'").run(horarioReal);
       }
     } catch (e) {}
+
+    // Atualização automática: sincroniza o valor oficial do Corte para R$ 45,00 (tabela oficial GM / Booksy)
+    try {
+      dbInstance.prepare("UPDATE servicos SET preco = 45.00 WHERE id = 'serv-corte' OR (nome = 'Corte' AND categoria = 'Cabelo')").run();
+      dbInstance.prepare("UPDATE bot_mensagens SET mensagem = REPLACE(mensagem, 'R$ 40,00', 'R$ 45,00') WHERE id = 'msg_cortes_infantis'").run();
+    } catch (e) {}
   }
 
   return dbInstance;
@@ -575,7 +581,7 @@ Temos todo o cuidado, paciência e carinho para atender a garotada!
 ✂️ Profissionais experientes com crianças de todas as idades
 🎮 Ambiente descontraído e seguro
 
-O valor do corte segue a tabela oficial de Corte (R$ 40,00).
+O valor do corte segue a tabela oficial de Corte (R$ 45,00).
 Reserve o horário do seu campeão pelo Booksy:
 👉 *{link_booksy}*`
     },
@@ -762,7 +768,7 @@ export function popularDadosIniciaisGM(db: DatabaseSync) {
 
   // Serviços Reais Catalogados da GM Barbershop (Sincronizados com o Booksy)
   const servicosGM = [
-    ['serv-corte', 'Corte', 'Cabelo', 40.00, 0, 50, 'Corte tradicional ou degradê completo com acabamento.'],
+    ['serv-corte', 'Corte', 'Cabelo', 45.00, 0, 50, 'Corte tradicional ou degradê completo com acabamento.'],
     ['serv-penteado', 'Penteado', 'Cabelo', 20.00, 0, 15, 'Finalização e penteado com produtos premium.'],
     ['serv-progressiva', 'Progressiva', 'Cabelo', 70.00, 1, 50, 'Alinhamento térmico capilar de alta durabilidade.'],
     ['serv-botox-capilar', 'Botox Capilar', 'Cabelo', 50.00, 0, 50, 'Reconstrução e redução de frizz capilar.'],

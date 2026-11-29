@@ -3245,7 +3245,7 @@ export default function Dashboard() {
                                       .replace(/{endereco}/g, data?.config?.endereco || "Rua Exemplo da GM, 100 - São Paulo/SP")
                                       .replace(/{maps}/g, data?.config?.link_google_maps || "https://maps.google.com")
                                       .replace(/{horario}/g, data?.config?.horario_funcionamento || "Terça a Sábado das 09h às 20h")
-                                      .replace(/{lista_servicos}/g, "• Corte - R$ 40,00\n• Barba - R$ 30,00\n• Corte e Barba - R$ 70,00\n• Luzes - R$ 70,00\n• Platinado - R$ 160,00")
+                                      .replace(/{lista_servicos}/g, "• Corte - R$ 45,00\n• Barba - R$ 30,00\n• Corte e Barba - R$ 75,00\n• Luzes - R$ 70,00\n• Platinado - R$ 160,00")
                                       .replace(/{lista_barbeiros}/g, "1️⃣ - Gabriel (Proprietário)\n2️⃣ - Erick")
                                       .replace(/{nome_barbeiro}/g, "Gabriel")
                                       .replace(/{telefone_cliente}/g, "(11) 98888-1111")

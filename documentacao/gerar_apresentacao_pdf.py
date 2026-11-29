@@ -709,7 +709,7 @@ html_content = """<!DOCTYPE html>
           <td><strong>Corte Tradicional / Degradê</strong></td>
           <td>Cabelo</td>
           <td>50 minutos</td>
-          <td><span class="badge badge-gold">R$ 40,00</span></td>
+          <td><span class="badge badge-gold">R$ 45,00</span></td>
         </tr>
         <tr>
           <td><strong>Barba Terapia Completa</strong></td>

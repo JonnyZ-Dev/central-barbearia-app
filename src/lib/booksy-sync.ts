@@ -182,8 +182,14 @@ export async function sincronizarServicosBooksy(forcar: boolean = false): Promis
 
     for (const offer of offers) {
       const nomeOriginal = String(offer.name || "").trim();
-      const preco = Number(offer.price);
+      let preco = Number(offer.price);
       if (!nomeOriginal || isNaN(preco)) continue;
+
+      // O valor oficial do Corte é R$ 45,00 (tabela oficial GM Barbershop).
+      // Previne que caches antigos ou promoções do Booksy (ex: R$ 39,60 / R$ 40,00) sobrescrevam o valor oficial.
+      if (normalizarNomeServico(nomeOriginal) === "corte") {
+        preco = 45.0;
+      }
 
       const categoria = categorizarServicoBooksy(nomeOriginal);
 

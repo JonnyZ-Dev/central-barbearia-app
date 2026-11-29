@@ -24,12 +24,7 @@ export async function GET() {
     const db = getDb();
     
     // Obter dados da barbearia
-    const config: any = db.prepare("SELECT * FROM configuracoes WHERE id = 'default'").get() || {};
-    if (config && (!config.horario_funcionamento || config.horario_funcionamento.includes("Segunda: Fechado") || config.horario_funcionamento.includes("Domingo e Segunda") || config.horario_funcionamento.includes("Terça a Sábado"))) {
-      const horarioReal = "• Segunda-feira: 10h às 19h\n• Terça a Quinta: 10h às 21h\n• Sexta e Sábado: 09h às 21h\n• Domingo: Fechado";
-      db.prepare("UPDATE configuracoes SET horario_funcionamento = ? WHERE id = 'default'").run(horarioReal);
-      config.horario_funcionamento = horarioReal;
-    }
+    const config = db.prepare("SELECT * FROM configuracoes WHERE id = 'default'").get() || {};
 
     // Obter mensalistas com detalhes do plano
     const mensalistas = db.prepare(`
