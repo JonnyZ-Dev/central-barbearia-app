@@ -49,8 +49,12 @@ interface ChatBufferState {
 // Fila e buffer inteligente com debounce por chat (agrupa mensagens consecutivas e nunca descarta)
 const chatBuffers = new Map<string, ChatBufferState>();
 
-// Cache em memória para resolução instantânea de LID para Telefone real
+// Cache em memória para resolução instantânea entre LID e Telefone real (bidirecional para TODOS os clientes)
 const lidToPhoneMap = new Map<string, string>();
+const phoneToLidMap = new Map<string, string>();
+
+// Timestamp da última intervenção humana ativa por chat/telefone (impede race condition durante resposta da IA)
+const ultimaIntervencaoHumanaEm = new Map<string, number>();
 
 // Controle de mensagens enviadas pelo próprio robô (para diferenciar de mensagens enviadas por humanos no celular)
 const mensagensEnviadasPeloRobo = new Set<string>();
@@ -385,52 +389,107 @@ const atendimentosHumanosCache = new Map<string, {
   expiraEm: number;
 }>();
 
-// Helper para reativação antecipada da IA (comandos, saudações, avisos de atraso e recados)
+// Helper estrito para comandos explícitos de retorno da IA durante pausa humana
+// IMPORTANTE: Saudações comuns ("oi", "opa", "boa tarde") e palavras de barbearia ("corte", "barba", "horário")
+// NÃO podem furar o bloqueio humano enquanto o barbeiro está conversando!
 export function ehComandoReativarBot(texto: string): boolean {
   const t = (texto || "").trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   if (!t) return false;
 
-  // 1. Comandos explícitos de reativação
-  if (t === "/ia" || t === "/retomar" || t === "/liberar" || t === "#ativar" || t === "#reativar" || t === "#menu" || t === "#iniciar") {
-    return true;
+  const comandosExplicitos = new Set([
+    "/ia",
+    "/retomar",
+    "/liberar",
+    "#ativar",
+    "#reativar",
+    "#sair",
+    "#voltar",
+    "#elaine",
+    "#robo",
+    "cancelar espera"
+  ]);
+
+  return comandosExplicitos.has(t);
+}
+
+// Identifica se a pausa foi criada automaticamente pelo bot (handoff aguardando barbeiro)
+// ou por intervenção humana real (barbeiro conversando no celular/Web/painel)
+function ehMotivoAutomaticoRobo(motivo?: string | null): boolean {
+  const m = (motivo || "").trim().toLowerCase();
+  return (
+    m.startsWith("agendamento direto solicitado") ||
+    m.startsWith("agendamento solicitado") ||
+    m.startsWith("atraso comunicado") ||
+    m.startsWith("solicitação direcionada") ||
+    m.startsWith("solicitacao direcionada")
+  );
+}
+
+// Vincula bidirecionalmente @lid <-> telefone real para qualquer cliente ou mensagem fromMe
+function vincularLidEPhoneDeMensagem(remoteJid: string, msgKey?: any): string {
+  const extraPn = String(msgKey?.senderPn || msgKey?.participantPn || msgKey?.remoteJidAlt || "").replace(/\D/g, "");
+  const extraLid = String(msgKey?.participantLid || msgKey?.senderLid || "").trim();
+  const numJid = remoteJid.replace(/\D/g, "");
+  const isLid = remoteJid.endsWith("@lid") || numJid.length >= 14;
+
+  let telefoneConhecido = extraPn;
+
+  if (isLid && extraPn.length >= 8) {
+    lidToPhoneMap.set(remoteJid, extraPn);
+    lidToPhoneMap.set(numJid, extraPn);
+    phoneToLidMap.set(extraPn, remoteJid);
+    phoneToLidMap.set(`${extraPn}@s.whatsapp.net`, remoteJid);
+    phoneToLidMap.set(extraPn.slice(-8), remoteJid);
+  } else if (!isLid && numJid.length >= 8) {
+    telefoneConhecido = telefoneConhecido || numJid;
+    if (extraLid) {
+      const lidNorm = extraLid.includes("@") ? extraLid : `${extraLid}@lid`;
+      const lidDigits = lidNorm.replace(/\D/g, "");
+      lidToPhoneMap.set(lidNorm, numJid);
+      if (lidDigits) lidToPhoneMap.set(lidDigits, numJid);
+      phoneToLidMap.set(numJid, lidNorm);
+      phoneToLidMap.set(`${numJid}@s.whatsapp.net`, lidNorm);
+      phoneToLidMap.set(numJid.slice(-8), lidNorm);
+    }
   }
 
-  // 2. Saudações comuns do dia a dia (reativam a Elaine.IA automaticamente)
-  if (
-    t.startsWith("oi") ||
-    t.startsWith("ola") ||
-    t.startsWith("opa") ||
-    t.startsWith("salve") ||
-    t.startsWith("bom dia") ||
-    t.startsWith("boa tarde") ||
-    t.startsWith("boa noite") ||
-    t.startsWith("e ai") ||
-    t.startsWith("fala")
-  ) {
-    return true;
-  }
+  return telefoneConhecido;
+}
 
-  // 3. Avisos de atraso, chegada, cancelamento, dúvidas de horário ou pedidos para falar com barbeiros
-  if (
-    t.includes("atras") ||
-    t.includes("cheg") ||
-    t.includes("imprevisto") ||
-    t.includes("falar com") ||
-    t.includes("avisa") ||
-    t.includes("avise") ||
-    t.includes("marqu") ||
-    t.includes("agend") ||
-    t.includes("cancel") ||
-    t.includes("desmarc") ||
-    t.includes("horario") ||
-    t.includes("vaga") ||
-    t.includes("cort") ||
-    t.includes("barba") ||
-    ehPedidoCancelamento(texto)
-  ) {
-    return true;
+function registrarIntervencaoHumanaTimestamp(remoteJid: string, numero?: string) {
+  const agora = Date.now();
+  const jidNorm = normalizarRemoteJid(remoteJid);
+  const num = (numero || jidNorm).replace(/\D/g, "");
+  ultimaIntervencaoHumanaEm.set(remoteJid, agora);
+  ultimaIntervencaoHumanaEm.set(jidNorm, agora);
+  if (num) {
+    ultimaIntervencaoHumanaEm.set(num, agora);
+    if (num.length >= 8) ultimaIntervencaoHumanaEm.set(num.slice(-8), agora);
   }
+  if (lidToPhoneMap.has(remoteJid)) {
+    const tel = lidToPhoneMap.get(remoteJid)!;
+    ultimaIntervencaoHumanaEm.set(tel, agora);
+    if (tel.length >= 8) ultimaIntervencaoHumanaEm.set(tel.slice(-8), agora);
+  }
+}
 
+function humanoAssumiuApos(remoteJid: string, timestampInicio: number, numeroExtra?: string): boolean {
+  if (!timestampInicio) return false;
+  const jidNorm = normalizarRemoteJid(remoteJid);
+  const num = (numeroExtra || jidNorm).replace(/\D/g, "");
+  const chaves = [
+    remoteJid,
+    jidNorm,
+    num,
+    num.length >= 8 ? num.slice(-8) : "",
+    lidToPhoneMap.get(remoteJid) || "",
+    lidToPhoneMap.get(remoteJid)?.slice(-8) || ""
+  ].filter(Boolean);
+
+  for (const ch of chaves) {
+    const ts = ultimaIntervencaoHumanaEm.get(ch);
+    if (ts && ts > timestampInicio) return true;
+  }
   return false;
 }
 
@@ -1143,15 +1202,24 @@ export function carregarAtendimentosDoBanco() {
     const rows: any[] = db.prepare("SELECT * FROM atendimentos_humanos WHERE expira_em >= ?").all(agora) || [];
     atendimentosHumanosCache.clear();
     for (const r of rows) {
-      atendimentosHumanosCache.set(r.remote_jid, {
+      const item = {
         numero: r.numero || "",
         nome: r.nome || "",
         motivo: r.motivo || "",
         iniciadoEm: r.iniciado_em || "",
         expiraEm: Number(r.expira_em)
-      });
+      };
+      atendimentosHumanosCache.set(r.remote_jid, item);
+      const jidNorm = normalizarRemoteJid(r.remote_jid);
+      if (jidNorm) atendimentosHumanosCache.set(jidNorm, item);
+      const numLimpo = String(r.numero || "").replace(/\D/g, "");
+      if (numLimpo) {
+        atendimentosHumanosCache.set(numLimpo, item);
+        atendimentosHumanosCache.set(`${numLimpo}@s.whatsapp.net`, item);
+        if (numLimpo.length >= 8) atendimentosHumanosCache.set(numLimpo.slice(-8), item);
+      }
     }
-    console.log(`[ATENDIMENTO HUMANO] ${atendimentosHumanosCache.size} atendimentos humanos carregados.`);
+    console.log(`[ATENDIMENTO HUMANO] ${rows.length} atendimentos humanos carregados.`);
   } catch (e) {
     console.error("Erro ao carregar atendimentos do banco:", e);
   }
@@ -1318,17 +1386,12 @@ export function listarConversasCompletas() {
     // 4. Formata a lista final com cálculo exato de tempo restante da Elaine.IA
     const listaFinal = Array.from(mapaConversas.values()).map(r => {
       const jidNorm = normalizarRemoteJid(r.remote_jid);
-      const estaPausado = verificarAtendimentoHumanoAtivo(jidNorm);
       const numLimpo = (r.numero || jidNorm || "").replace(/\D/g, "");
-      const itemCache = atendimentosHumanosCache.get(jidNorm) || 
-                        atendimentosHumanosCache.get(r.remote_jid) ||
-                        atendimentosHumanosCache.get(numLimpo) ||
-                        (numLimpo ? atendimentosHumanosCache.get(`${numLimpo}@s.whatsapp.net`) : undefined);
+      const itemAtivo = obterAtendimentoHumanoAtivo(jidNorm, numLimpo);
 
-      const minutosRestantes = itemCache && itemCache.expiraEm > agora ? Math.round((itemCache.expiraEm - agora) / 60000) : 0;
-      // Só é HUMANO se o atendimento realmente estiver ativo e dentro do prazo de validade!
-      const statusFinal = (estaPausado && minutosRestantes > 0) ? "HUMANO" : "IA";
-      const motivoFinal = statusFinal === "HUMANO" ? (itemCache?.motivo || r.motivo_pausa || "Atendimento assumido") : null;
+      const minutosRestantes = itemAtivo && itemAtivo.expiraEm > agora ? Math.ceil((itemAtivo.expiraEm - agora) / 60000) : 0;
+      const statusFinal = (itemAtivo && minutosRestantes > 0) ? "HUMANO" : "IA";
+      const motivoFinal = statusFinal === "HUMANO" ? (itemAtivo?.motivo || r.motivo_pausa || "Atendimento assumido") : null;
 
       // Se a conversa estava registrada como HUMANO no banco mas expirou, sincroniza de volta para IA
       if (statusFinal === "IA" && r.status === "HUMANO") {
@@ -1359,142 +1422,239 @@ export function listarConversasCompletas() {
   }
 }
 
+function indexarCacheAtendimentoHumano(remoteJid: string, numFormatado: string, itemCache: { numero: string; nome: string; motivo: string; iniciadoEm: string; expiraEm: number }) {
+  const jidNormalizado = normalizarRemoteJid(remoteJid);
+  atendimentosHumanosCache.set(jidNormalizado, itemCache);
+  if (remoteJid && remoteJid !== jidNormalizado) {
+    atendimentosHumanosCache.set(remoteJid, itemCache);
+  }
+  const digitos = (numFormatado || "").replace(/\D/g, "");
+  if (digitos) {
+    atendimentosHumanosCache.set(digitos, itemCache);
+    atendimentosHumanosCache.set(`${digitos}@s.whatsapp.net`, itemCache);
+    if (digitos.length >= 8) {
+      atendimentosHumanosCache.set(digitos.slice(-8), itemCache);
+    }
+  }
+  if (lidToPhoneMap.has(remoteJid)) {
+    const tel = lidToPhoneMap.get(remoteJid)!;
+    atendimentosHumanosCache.set(tel, itemCache);
+    atendimentosHumanosCache.set(`${tel}@s.whatsapp.net`, itemCache);
+    if (tel.length >= 8) atendimentosHumanosCache.set(tel.slice(-8), itemCache);
+  }
+  const lidVinculado = phoneToLidMap.get(remoteJid) || phoneToLidMap.get(digitos) || (digitos.length >= 8 ? phoneToLidMap.get(digitos.slice(-8)) : undefined);
+  if (lidVinculado) {
+    atendimentosHumanosCache.set(lidVinculado, itemCache);
+  }
+}
+
 export function ativarPausaAtendimentoHumano(
   remoteJid: string,
   motivo: string,
   nome?: string,
-  numero?: string
+  numero?: string,
+  preservarMotivoExistente: boolean = false
 ) {
   try {
     const db = getDb();
     const config: any = db.prepare("SELECT tempo_pausa_humano_minutos FROM configuracoes WHERE id = 'default'").get() || {};
-    const minutosPausa = Number(config.tempo_pausa_humano_minutos || 30); // 30 minutos sem interação por padrão
+    const minutosPausa = Math.max(5, Number(config.tempo_pausa_humano_minutos || 30)); // Respeita integralmente o tempo configurado no painel
     const agora = Date.now();
     const expiraEm = agora + (minutosPausa * 60 * 1000);
     const iniciadoEm = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
 
     const jidNormalizado = normalizarRemoteJid(remoteJid);
-    const numFormatado = (numero || jidNormalizado).replace(/[^0-9]/g, "");
+    const telMapeado = lidToPhoneMap.get(remoteJid) || "";
+    const numBruto = (numero || telMapeado || jidNormalizado).replace(/[^0-9]/g, "");
+    const numFormatado = (jidNormalizado.endsWith("@lid") && telMapeado) ? telMapeado : numBruto;
     const nomeFormatado = nome || "";
+
+    const existenteAtivo = preservarMotivoExistente ? obterAtendimentoHumanoAtivo(remoteJid, numFormatado) : null;
+    const motivoFinal = (preservarMotivoExistente && existenteAtivo?.motivo) ? existenteAtivo.motivo : motivo;
 
     const itemCache = {
       numero: numFormatado,
-      nome: nomeFormatado,
-      motivo,
-      iniciadoEm,
+      nome: nomeFormatado || existenteAtivo?.nome || "",
+      motivo: motivoFinal,
+      iniciadoEm: existenteAtivo?.iniciadoEm || iniciadoEm,
       expiraEm
     };
 
-    // Indexa por JID normalizado, JID original, número limpo e formato @s.whatsapp.net
-    atendimentosHumanosCache.set(jidNormalizado, itemCache);
-    if (remoteJid !== jidNormalizado) {
-      atendimentosHumanosCache.set(remoteJid, itemCache);
+    indexarCacheAtendimentoHumano(remoteJid, numFormatado, itemCache);
+
+    if (!ehMotivoAutomaticoRobo(motivoFinal) && !preservarMotivoExistente) {
+      registrarIntervencaoHumanaTimestamp(remoteJid, numFormatado);
     }
-    if (numFormatado) {
-      atendimentosHumanosCache.set(numFormatado, itemCache);
-      atendimentosHumanosCache.set(`${numFormatado}@s.whatsapp.net`, itemCache);
-    }
-    if (lidToPhoneMap.has(remoteJid)) {
-      const tel = lidToPhoneMap.get(remoteJid)!;
-      atendimentosHumanosCache.set(tel, itemCache);
-      atendimentosHumanosCache.set(`${tel}@s.whatsapp.net`, itemCache);
-    }
+
+    const ultimos8 = numFormatado.length >= 8 ? numFormatado.slice(-8) : "";
+    const existenteBanco: any = db.prepare(`
+      SELECT remote_jid FROM atendimentos_humanos 
+      WHERE remote_jid = ? OR (? != '' AND numero = ?) OR (? != '' AND numero LIKE '%' || ? || '%')
+      LIMIT 1
+    `).get(jidNormalizado, numFormatado, numFormatado, ultimos8, ultimos8);
+
+    const jidBanco = existenteBanco?.remote_jid || jidNormalizado;
 
     db.prepare(`
       INSERT INTO atendimentos_humanos (remote_jid, numero, nome, motivo, iniciado_em, expira_em)
       VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT(remote_jid) DO UPDATE SET
-        numero = excluded.numero,
+        numero = CASE WHEN excluded.numero != '' THEN excluded.numero ELSE atendimentos_humanos.numero END,
         nome = CASE WHEN excluded.nome != '' THEN excluded.nome ELSE atendimentos_humanos.nome END,
         motivo = excluded.motivo,
         expira_em = excluded.expira_em
-    `).run(jidNormalizado, numFormatado, nomeFormatado, motivo, iniciadoEm, expiraEm);
+    `).run(jidBanco, numFormatado, itemCache.nome, motivoFinal, itemCache.iniciadoEm, expiraEm);
 
-    registrarAtividadeConversa(jidNormalizado, {
+    registrarAtividadeConversa(jidBanco, {
       numero: numFormatado,
-      nome: nomeFormatado,
+      nome: itemCache.nome,
       status: "HUMANO",
-      motivoPausa: motivo,
-      ultimoRemetente: "HUMANO"
+      motivoPausa: motivoFinal,
+      ultimoRemetente: preservarMotivoExistente ? "CLIENTE" : "HUMANO"
     });
 
-    console.log(`[PAUSA ROBÔ] Atendimento humano ativado/renovado para ${remoteJid} por ${minutosPausa} min. Motivo: ${motivo}`);
+    console.log(`[PAUSA ROBÔ] Bloqueio humano ativo/renovado para ${remoteJid} por ${minutosPausa} min. Motivo: ${motivoFinal}`);
   } catch (e: any) {
     console.error("Erro ao ativar pausa de atendimento humano:", e.message);
   }
 }
 
-export function verificarAtendimentoHumanoAtivo(remoteJid: string): boolean {
+function obterAtendimentoHumanoAtivo(remoteJid: string, telefoneExtra?: string): {
+  numero: string;
+  nome: string;
+  motivo: string;
+  iniciadoEm: string;
+  expiraEm: number;
+} | null {
   const agora = Date.now();
+  const jidNorm = normalizarRemoteJid(remoteJid);
   const numLimpo = remoteJid.replace(/[^0-9]/g, "");
+  const telExtraLimpo = (telefoneExtra || "").replace(/\D/g, "");
+  const telLidMapeado = lidToPhoneMap.get(remoteJid) || lidToPhoneMap.get(numLimpo) || "";
+  const telFinal = telExtraLimpo || telLidMapeado || numLimpo;
+  const ultimos8 = telFinal.length >= 8 ? telFinal.slice(-8) : "";
 
-  // 1. Checa no cache em memória (por JID direto, número ou mapeamento de LID)
-  let item = atendimentosHumanosCache.get(remoteJid) ||
-             (numLimpo ? atendimentosHumanosCache.get(numLimpo) : null) ||
-             (numLimpo ? atendimentosHumanosCache.get(`${numLimpo}@s.whatsapp.net`) : null);
+  const candidatosChave = [
+    remoteJid,
+    jidNorm,
+    numLimpo,
+    numLimpo ? `${numLimpo}@s.whatsapp.net` : "",
+    telFinal,
+    telFinal ? `${telFinal}@s.whatsapp.net` : "",
+    ultimos8,
+    phoneToLidMap.get(telFinal) || "",
+    ultimos8 ? (phoneToLidMap.get(ultimos8) || "") : ""
+  ].filter(Boolean);
 
-  if (!item && lidToPhoneMap.has(remoteJid)) {
-    const tel = lidToPhoneMap.get(remoteJid)!;
-    item = atendimentosHumanosCache.get(tel) || atendimentosHumanosCache.get(`${tel}@s.whatsapp.net`);
+  let item: any = null;
+  for (const ch of candidatosChave) {
+    const found = atendimentosHumanosCache.get(ch);
+    if (found) {
+      item = found;
+      break;
+    }
   }
 
-  // 2. Se não estiver no cache em memória, consulta o banco SQLite
+  // Se não estiver no cache em memória, consulta o banco SQLite
   if (!item) {
     try {
       const db = getDb();
-      const ultimos8 = numLimpo.length >= 8 ? numLimpo.slice(-8) : numLimpo;
       const row: any = db.prepare(`
         SELECT * FROM atendimentos_humanos 
-        WHERE (remote_jid = ? OR numero = ? OR (? != '' AND numero LIKE '%' || ? || '%'))
+        WHERE (
+          remote_jid = ? OR remote_jid = ? OR
+          (? != '' AND numero = ?) OR
+          (? != '' AND (numero LIKE '%' || ? || '%' OR remote_jid LIKE '%' || ? || '%'))
+        )
           AND expira_em > ?
-      `).get(remoteJid, numLimpo, ultimos8, ultimos8, agora);
+        LIMIT 1
+      `).get(remoteJid, jidNorm, telFinal, telFinal, ultimos8, ultimos8, ultimos8, agora);
 
       if (row) {
         item = {
-          numero: row.numero || numLimpo,
+          numero: row.numero || telFinal,
           nome: row.nome || "",
           motivo: row.motivo || "Atendimento humano ativo",
           iniciadoEm: row.iniciado_em || "",
           expiraEm: Number(row.expira_em)
         };
-        atendimentosHumanosCache.set(remoteJid, item);
-        if (numLimpo) atendimentosHumanosCache.set(numLimpo, item);
+        indexarCacheAtendimentoHumano(remoteJid, item.numero, item);
       }
     } catch (e: any) {
       console.warn("Erro ao consultar atendimentos_humanos no banco:", e.message);
     }
   }
 
-  if (!item) return false;
+  if (!item) return null;
 
-  // 3. Se expirou (mais de 30 minutos sem nenhuma interação de ambas as partes)
+  // Se expirou (tempo configurado sem interação de ambas as partes)
   if (agora > item.expiraEm) {
-    removerPausaAtendimentoHumano(remoteJid);
-    console.log(`[ATENDIMENTO HUMANO EXPIRADO] 30 minutos sem interação para ${remoteJid}. Elaine.IA reassumindo o atendimento!`);
-    return false;
+    removerPausaAtendimentoHumano(remoteJid, telFinal);
+    console.log(`[ATENDIMENTO HUMANO EXPIRADO] Tempo de silêncio encerrado para ${remoteJid}. Elaine.IA reassumindo o atendimento!`);
+    return null;
   }
 
-  return true;
+  return item;
 }
 
-export function removerPausaAtendimentoHumano(remoteJid: string) {
-  const numLimpo = remoteJid.replace(/[^0-9]/g, "");
-  atendimentosHumanosCache.delete(remoteJid);
-  if (numLimpo) {
-    atendimentosHumanosCache.delete(numLimpo);
-    atendimentosHumanosCache.delete(`${numLimpo}@s.whatsapp.net`);
+export function verificarAtendimentoHumanoAtivo(remoteJid: string, telefoneExtra?: string): boolean {
+  return Boolean(obterAtendimentoHumanoAtivo(remoteJid, telefoneExtra));
+}
+
+function deveReativarBotDurantePausa(remoteJid: string, textos: string[], telefoneExtra?: string): boolean {
+  if (!textos || textos.length === 0) return false;
+  // 1. Comando explícito (/ia, #ativar, #sair, etc.) sempre reativa
+  if (textos.some(t => ehComandoReativarBot(t))) {
+    return true;
   }
-  if (lidToPhoneMap.has(remoteJid)) {
-    const tel = lidToPhoneMap.get(remoteJid)!;
-    atendimentosHumanosCache.delete(tel);
-    atendimentosHumanosCache.delete(`${tel}@s.whatsapp.net`);
+  // 2. Se foi o próprio bot quem criou uma pausa automática (handoff antes de humano falar),
+  //    permite cancelamento rápido caso o cliente desista logo em seguida.
+  //    Se um HUMANO real está atendendo, NADA além de comando explícito ou expiração do tempo quebra o bloqueio!
+  const item = obterAtendimentoHumanoAtivo(remoteJid, telefoneExtra);
+  if (item && ehMotivoAutomaticoRobo(item.motivo)) {
+    if (textos.some(t => ehPedidoCancelamento(t))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function removerPausaAtendimentoHumano(remoteJid: string, telefoneExtra?: string) {
+  const jidNorm = normalizarRemoteJid(remoteJid);
+  const numLimpo = remoteJid.replace(/[^0-9]/g, "");
+  const telExtra = (telefoneExtra || lidToPhoneMap.get(remoteJid) || "").replace(/\D/g, "");
+  const telBusca = telExtra || numLimpo;
+  const ultimos8 = telBusca.length >= 8 ? telBusca.slice(-8) : "";
+
+  const chavesRemover = [
+    remoteJid,
+    jidNorm,
+    numLimpo,
+    numLimpo ? `${numLimpo}@s.whatsapp.net` : "",
+    telExtra,
+    telExtra ? `${telExtra}@s.whatsapp.net` : "",
+    ultimos8,
+    phoneToLidMap.get(telBusca) || "",
+    ultimos8 ? (phoneToLidMap.get(ultimos8) || "") : ""
+  ].filter(Boolean);
+
+  for (const ch of chavesRemover) {
+    atendimentosHumanosCache.delete(ch);
   }
 
   try {
-    const ultimos8 = numLimpo.length >= 8 ? numLimpo.slice(-8) : numLimpo;
-    getDb().prepare("DELETE FROM atendimentos_humanos WHERE remote_jid = ? OR numero = ? OR (? != '' AND numero LIKE '%' || ? || '%')").run(remoteJid, numLimpo, ultimos8, ultimos8);
-    getDb().prepare("UPDATE conversas_whatsapp SET status = 'IA', motivo_pausa = NULL WHERE remote_jid = ? OR numero = ? OR (? != '' AND numero LIKE '%' || ? || '%')").run(remoteJid, numLimpo, ultimos8, ultimos8);
+    getDb().prepare(`
+      DELETE FROM atendimentos_humanos 
+      WHERE remote_jid = ? OR remote_jid = ? OR (? != '' AND numero = ?) OR (? != '' AND (numero LIKE '%' || ? || '%' OR remote_jid LIKE '%' || ? || '%'))
+    `).run(remoteJid, jidNorm, telBusca, telBusca, ultimos8, ultimos8, ultimos8);
+
+    getDb().prepare(`
+      UPDATE conversas_whatsapp SET status = 'IA', motivo_pausa = NULL 
+      WHERE remote_jid = ? OR remote_jid = ? OR (? != '' AND numero = ?) OR (? != '' AND (numero LIKE '%' || ? || '%' OR remote_jid LIKE '%' || ? || '%'))
+    `).run(remoteJid, jidNorm, telBusca, telBusca, ultimos8, ultimos8, ultimos8);
+
     registrarAtividadeConversa(remoteJid, {
+      numero: telBusca,
       status: "IA",
       motivoPausa: undefined
     });
@@ -1506,23 +1666,26 @@ export function removerPausaAtendimentoHumano(remoteJid: string) {
 
 export function listarAtendimentosHumanos() {
   const agora = Date.now();
-  const lista: any[] = [];
+  const unicos = new Map<string, any>();
   for (const [jid, val] of atendimentosHumanosCache.entries()) {
     if (agora <= val.expiraEm) {
-      const minutosRestantes = Math.round((val.expiraEm - agora) / 60000);
-      lista.push({
-        remote_jid: jid,
-        numero: val.numero,
-        nome: val.nome,
-        motivo: val.motivo,
-        iniciado_em: val.iniciadoEm,
-        minutos_restantes: minutosRestantes
-      });
+      const chave = (val.numero || jid).replace(/\D/g, "").slice(-8) || jid;
+      if (!unicos.has(chave)) {
+        const minutosRestantes = Math.ceil((val.expiraEm - agora) / 60000);
+        unicos.set(chave, {
+          remote_jid: jid.includes("@") ? jid : `${val.numero}@s.whatsapp.net`,
+          numero: val.numero,
+          nome: val.nome,
+          motivo: val.motivo,
+          iniciado_em: val.iniciadoEm,
+          minutos_restantes: minutosRestantes
+        });
+      }
     } else {
       atendimentosHumanosCache.delete(jid);
     }
   }
-  return lista;
+  return Array.from(unicos.values());
 }
 
 /**
@@ -1804,20 +1967,19 @@ async function dispararProcessamentoChat(remoteJid: string) {
     return;
   }
 
+  const msgComTelefone = chatState.mensagens.find(m => m.senderPn || m.participantPn);
+  const telefoneExtra = msgComTelefone?.senderPn || msgComTelefone?.participantPn;
+
   // Se o atendimento humano estiver ativo para esta conversa
-  if (verificarAtendimentoHumanoAtivo(remoteJid)) {
-    const temComandoReativar = chatState.mensagens.some(m =>
-      ehComandoReativarBot(m.texto) ||
-      ehMensagemSobreAtraso(m.texto) ||
-      ehPedidoAgendamentoDireto(m.texto) ||
-      ehPedidoCancelamento(m.texto)
-    );
+  if (verificarAtendimentoHumanoAtivo(remoteJid, telefoneExtra)) {
+    const textosBuffer = chatState.mensagens.map(m => m.texto).filter(Boolean);
+    const temComandoReativar = deveReativarBotDurantePausa(remoteJid, textosBuffer, telefoneExtra);
     if (!temComandoReativar) {
       chatState.mensagens = [];
       console.log(`[ROBÔ SILENCIADO] Atendimento humano ativo para ${remoteJid}. Mensagens acumuladas não dispararão o robô.`);
       return;
     }
-    removerPausaAtendimentoHumano(remoteJid);
+    removerPausaAtendimentoHumano(remoteJid, telefoneExtra);
     console.log(`[ROBÔ REATIVADO] Conversa com ${remoteJid} reativada por comando no buffer!`);
   }
 
@@ -1840,13 +2002,15 @@ async function dispararProcessamentoChat(remoteJid: string) {
     const ultimo = lote[lote.length - 1];
 
     const numeroLimpo = remoteJid.replace(/[^0-9]/g, "");
+    const inicioExecucao = Date.now();
     const extraInfo = {
-      senderPn: ultimo?.senderPn,
-      participantPn: ultimo?.participantPn,
+      senderPn: ultimo?.senderPn || msgComTelefone?.senderPn,
+      participantPn: ultimo?.participantPn || msgComTelefone?.participantPn,
       pushName: ultimo?.pushName,
       ehAudio: temAudio,
       ehImagem: temImagem,
-      rawMsg: msgAudio?.rawMsg || ultimo?.rawMsg
+      rawMsg: msgAudio?.rawMsg || ultimo?.rawMsg,
+      inicioExecucao
     };
 
     console.log(`[BOT PROCESSAR] Lote de ${lote.length} mensagem(ns) de ${remoteJid}: '${textoConsolidado}' (Áudio: ${temAudio}, Imagem: ${temImagem})`);
@@ -2081,7 +2245,15 @@ export async function iniciarWhatsAppBot() {
           }
 
           const telLimpo = remoteJid.replace(/[^0-9]/g, "");
-          const timestampMsg = Number(msg.messageTimestamp) * 1000 || Date.now();
+          const telVinculado = vincularLidEPhoneDeMensagem(remoteJid, msg.key);
+          const telContato = telVinculado || telLimpo;
+          const rawTimestamp: any = msg.messageTimestamp;
+          const timestampSegundos = Number(
+            typeof rawTimestamp === "object" && rawTimestamp !== null
+              ? (rawTimestamp.low ?? rawTimestamp.toNumber?.() ?? 0)
+              : rawTimestamp
+          );
+          const timestampMsg = Number.isFinite(timestampSegundos) && timestampSegundos > 0 ? timestampSegundos * 1000 : Date.now();
           const ehMensagemAntiga = Boolean(timestampMsg && Date.now() - timestampMsg > 90000);
 
           // 1. DETECÇÃO INTELIGENTE DE INTERVENÇÃO HUMANA (Mensagem enviada pela própria barbearia)
@@ -2134,7 +2306,7 @@ export async function iniciarWhatsAppBot() {
                 remoteJid,
                 "Atendente assumiu com /atender",
                 (msg as any)?.pushName,
-                telLimpo
+                telContato
               );
               console.log(`[COMANDO /ATENDER] Atendente assumiu a conversa com ${remoteJid}! Elaine.IA em pausa por 30 minutos.`);
               continue;
@@ -2163,22 +2335,22 @@ export async function iniciarWhatsAppBot() {
               }
             }
 
-            // Qualquer mensagem digitada pelo atendente no celular ou WhatsApp Web ATIVA/RENOVA a pausa de 30 minutos
+            // Qualquer mensagem digitada pelo atendente no celular ou WhatsApp Web ATIVA/RENOVA a pausa configurada
             ativarPausaAtendimentoHumano(
               remoteJid,
               "Atendente conversando no WhatsApp",
               (msg as any)?.pushName,
-              telLimpo
+              telContato
             );
             registrarAtividadeConversa(remoteJid, {
-              numero: telLimpo,
+              numero: telContato,
               nome: (msg as any)?.pushName,
               ultimaMensagem: textoAtendente || "Mensagem enviada pelo barbeiro",
               ultimoRemetente: "HUMANO",
               status: "HUMANO",
               motivoPausa: "Atendente conversando no WhatsApp"
             });
-            console.log(`[PAUSA ROBÔ] Atendente humano enviou mensagem para ${remoteJid}. IA pausada por 30 minutos sem interação.`);
+            console.log(`[PAUSA ROBÔ] Atendente humano enviou mensagem para ${remoteJid}. IA pausada pelo tempo configurado.`);
             continue;
           }
 
@@ -2206,7 +2378,7 @@ export async function iniciarWhatsAppBot() {
           const { texto: textoClienteOriginal, tipo: tipoMsgCliente } = extrairTextoEInfoMensagem(msg);
           const textoCliente = textoClienteOriginal.toLowerCase();
           const nomeCliente = msg.pushName || (msg as any)?.verifiedBizName || "Cliente";
-          let emAtendimentoHumano = verificarAtendimentoHumanoAtivo(remoteJid);
+          let emAtendimentoHumano = verificarAtendimentoHumanoAtivo(remoteJid, telContato);
 
           // SEMPRE GRAVAR NO HISTÓRICO DE MENSAGENS PARA O POPUP DO PAINEL EXIBIR O DIÁLOGO COMPLETO!
           const previewMsg = textoClienteOriginal || (tipoMsgCliente === "audio" ? "🎙️ Áudio" : (tipoMsgCliente === "imagem" ? "📷 Imagem" : "Mensagem"));
@@ -2226,16 +2398,11 @@ export async function iniciarWhatsAppBot() {
             continue;
           }
 
-          // 3. SE O CLIENTE ENVIAR SAUDAÇÃO, AVISO DE ATRASO, AGENDAMENTO OU CANCELAMENTO, REATIVA O ROBÔ IMEDIATAMENTE
-          if (emAtendimentoHumano && (
-            ehComandoReativarBot(textoCliente) ||
-            ehMensagemSobreAtraso(textoCliente) ||
-            ehPedidoAgendamentoDireto(textoCliente) ||
-            ehPedidoCancelamento(textoCliente)
-          )) {
-            removerPausaAtendimentoHumano(remoteJid);
+          // 3. SE HOUVER COMANDO EXPLÍCITO DE REATIVAÇÃO (OU CANCELAMENTO QUANDO A PAUSA FOI AUTOMÁTICA DO ROBÔ)
+          if (emAtendimentoHumano && deveReativarBotDurantePausa(remoteJid, [textoCliente], telContato)) {
+            removerPausaAtendimentoHumano(remoteJid, telContato);
             emAtendimentoHumano = false;
-            console.log(`[ROBÔ REATIVADO] Conversa com ${remoteJid} reativada por saudação/aviso/agendamento ('${textoCliente}')!`);
+            console.log(`[ROBÔ REATIVADO] Conversa com ${remoteJid} reativada durante pausa ('${textoCliente}')!`);
           }
 
           // Atualiza lista de conversas ativas no painel
@@ -2278,7 +2445,8 @@ export async function iniciarWhatsAppBot() {
               remoteJid,
               "Conversa ativa com atendente humano",
               nomeCliente,
-              telLimpo
+              telContato,
+              true
             );
             console.log(`[ROBÔ SILENCIADO] Atendimento humano em andamento com ${remoteJid}. Mensagem registrada no painel.`);
             continue;
@@ -2619,9 +2787,12 @@ async function processarMensagemRobo(
     rawMsg?: any;
     audioOriginal?: boolean;
     transcricaoAudio?: string;
+    inicioExecucao?: number;
+    bypassPausaHumanaPorComando?: boolean;
   }
 ) {
   const db = getDb();
+  const inicioExecucao = extraInfo?.inicioExecucao || Date.now();
 
   // Obter configurações da barbearia
   const config: Record<string, any> = db.prepare("SELECT * FROM configuracoes WHERE id = 'default'").get() as any || {};
@@ -2861,6 +3032,12 @@ async function processarMensagemRobo(
   // Helper seguro para envio de mensagem com simulação de digitação humana (Anti-Ban / Proteção Meta)
   const enviarRespostaHumanizada = async (textoResposta: string) => {
     try {
+      // Se um atendente humano assumiu a conversa enquanto a IA processava, aborta antes de responder
+      if (!ehComandoReativarBot(texto) && humanoAssumiuApos(remoteJid, inicioExecucao, telefoneRealCliente)) {
+        console.log(`[ROBÔ ABORTADO] Atendente humano assumiu a conversa com ${remoteJid} durante o processamento. Resposta da IA descartada.`);
+        return;
+      }
+
       // Converte **negrito** estilo Markdown para *negrito* padrão oficial do WhatsApp
       let textoFinal = textoResposta.replace(/\*\*([^*\n]+)\*\*/g, "*$1*");
 
@@ -2874,6 +3051,13 @@ async function processarMensagemRobo(
       // 3. Pausa breve natural antes do envio (200ms a 400ms)
       await sock.sendPresenceUpdate("paused", remoteJid);
       await new Promise(r => setTimeout(r, 200 + Math.random() * 200));
+
+      // Revalida se o barbeiro não interveio durante o delay de digitação
+      if (!ehComandoReativarBot(texto) && humanoAssumiuApos(remoteJid, inicioExecucao, telefoneRealCliente)) {
+        await sock.sendPresenceUpdate("paused", remoteJid).catch(() => {});
+        console.log(`[ROBÔ ABORTADO] Atendente humano assumiu a conversa com ${remoteJid} durante a digitação. Resposta da IA descartada.`);
+        return;
+      }
       
       // 4. Enviar mensagem
       await enviarMensagemDoBot(remoteJid, { text: textoFinal });
@@ -2964,14 +3148,15 @@ async function processarMensagemRobo(
         ...extraInfo,
         ehAudio: false,
         audioOriginal: true,
-        transcricaoAudio: transcricao
+        transcricaoAudio: transcricao,
+        inicioExecucao
       });
       return;
     } else {
       console.warn(`[BOT ÁUDIO] Áudio inaudível ou falha na transcrição para ${remoteJid}. Enviando fallback.`);
       const respostaAudio = `Olá, *${nomeCliente}*! Sou a Elaine.IA, assistente virtual da *${barbearia}*. Recebi seu áudio com sucesso! 🎧\n\nNão consegui compreender o áudio com clareza, mas nossa equipe já foi notificada para ouvir com atenção e te responder em breve. Caso deseje agendar seu horário sem fila, você também pode acessar diretamente nosso Booksy:\n👉 *${linkBooksy}*`;
       await enviarRespostaHumanizada(respostaAudio);
-      ativarPausaAtendimentoHumano(remoteJid, "Cliente enviou áudio", extraInfo?.pushName, numeroLimpo);
+      ativarPausaAtendimentoHumano(remoteJid, "Cliente enviou áudio", extraInfo?.pushName, telefoneRealCliente);
       return;
     }
   }
@@ -3247,7 +3432,7 @@ async function processarMensagemRobo(
     });
 
     // Libera pausa humana após cancelamento concluído para o cliente poder conversar livremente se precisar remarcar
-    removerPausaAtendimentoHumano(remoteJid);
+    removerPausaAtendimentoHumano(remoteJid, telefoneRealCliente);
 
     if (!respostaJaEnviada) {
       const respostaCliente = `Sem problemas, *${nomeCliente}*! Já avisei o *${nomeBarbeiroExibicao}* no WhatsApp particular dele e notifiquei a equipe no grupo da barbearia que o seu horário foi cancelado. Fica para uma próxima! Quando quiser agendar novamente, é só me chamar. Tenha uma excelente noite! 💈✂️`;

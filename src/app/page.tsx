@@ -4424,8 +4424,8 @@ export default function Dashboard() {
 
                       <div className="p-3 bg-zinc-900/80 rounded-xl border border-zinc-800/80 text-xs text-zinc-400 leading-relaxed space-y-1">
                         <ul className="list-disc list-inside space-y-1 text-[11px] text-zinc-400">
-                          <li><strong>Silêncio por 30 minutos:</strong> Se o barbeiro falar pelo WhatsApp, a Elaine.IA fica quieta por 30 min sem responder por cima.</li>
-                          <li><strong>Reativação Automática:</strong> Se a conversa ficar sem novas mensagens por 30 min ou o cliente mandar saudação (como <em>"oi"</em>, <em>"olá"</em>), a Elaine.IA assume de volta.</li>
+                          <li><strong>Silêncio Configurado ({data?.config?.tempo_pausa_humano_minutos ?? 30} min):</strong> Se o barbeiro falar pelo WhatsApp, a Elaine.IA fica bloqueada por todo esse período sem responder por cima.</li>
+                          <li><strong>Bloqueio Blindado:</strong> Enquanto o atendimento humano estiver ativo, a IA não retoma mesmo se o cliente mandar "oi", "corte" ou sair/voltar na conversa — só após o tempo configurado sem interação ou digitando <code>/ia</code> ou <code>#ativar</code>.</li>
                           <li><strong>Controle pelo Painel:</strong> Você pode assumir ou devolver conversas para a Elaine.IA com 1 clique na aba <strong>Conversas & IA</strong>.</li>
                         </ul>
                       </div>
