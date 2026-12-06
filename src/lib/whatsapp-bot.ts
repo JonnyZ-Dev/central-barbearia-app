@@ -6,6 +6,7 @@ import makeWASocket, {
   DisconnectReason,
   useMultiFileAuthState,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   downloadMediaMessage
 } from "@whiskeysockets/baileys";
 import { NodeCache } from "@cacheable/node-cache";
@@ -2032,6 +2033,58 @@ async function dispararProcessamentoChat(remoteJid: string) {
   }
 }
 
+const VERSAO_WA_FALLBACK_SEGURA: [number, number, number] = [2, 3000, 1057625226];
+
+async function obterVersaoWhatsAppCompativel(): Promise<[number, number, number]> {
+  // 1. Consulta oficial direta do WhatsApp Web (sw.js), evitando baileys-version.json (que retorna 404)
+  try {
+    const waWeb: any = await fetchLatestWaWebVersion({ timeout: 8000 } as any);
+    if (waWeb?.isLatest && Array.isArray(waWeb?.version) && waWeb.version.length === 3) {
+      console.log(`[BOT WA VERSION] Usando versão ao vivo do WhatsApp Web: [${waWeb.version.join(", ")}]`);
+      return waWeb.version as [number, number, number];
+    }
+  } catch (e: any) {
+    console.warn(`[BOT WA VERSION] fetchLatestWaWebVersion falhou: ${e?.message || e}`);
+  }
+
+  // 2. Fallback direto lendo client_revision em web.whatsapp.com/sw.js
+  try {
+    const resp = await fetch("https://web.whatsapp.com/sw.js", {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
+      },
+      signal: AbortSignal.timeout(8000)
+    });
+    if (resp.ok) {
+      const textoSw = await resp.text();
+      const match = textoSw.match(/\\?"client_revision\\?":\s*(\d+)/);
+      if (match?.[1]) {
+        const ver: [number, number, number] = [2, 3000, Number(match[1])];
+        console.log(`[BOT WA VERSION] Versão extraída de web.whatsapp.com/sw.js: [${ver.join(", ")}]`);
+        return ver;
+      }
+    }
+  } catch (e: any) {
+    console.warn(`[BOT WA VERSION] Fallback sw.js direto falhou: ${e?.message || e}`);
+  }
+
+  // 3. Só usa fetchLatestBaileysVersion se estiver online e trouxer revisão >= ao fallback conhecido
+  try {
+    const baileysVer: any = await fetchLatestBaileysVersion({ timeout: 5000 } as any);
+    if (
+      baileysVer?.isLatest &&
+      Array.isArray(baileysVer?.version) &&
+      Number(baileysVer.version[2]) >= VERSAO_WA_FALLBACK_SEGURA[2]
+    ) {
+      console.log(`[BOT WA VERSION] Usando versão Baileys: [${baileysVer.version.join(", ")}]`);
+      return baileysVer.version as [number, number, number];
+    }
+  } catch {}
+
+  console.warn(`[BOT WA VERSION] Usando fallback seguro conhecido: [${VERSAO_WA_FALLBACK_SEGURA.join(", ")}]`);
+  return VERSAO_WA_FALLBACK_SEGURA;
+}
+
 export async function garantirBotIniciadoSeCredsExistem() {
   try {
     const credsPath = path.join(AUTH_DIR, "creds.json");
@@ -2075,7 +2128,7 @@ export async function iniciarWhatsAppBot() {
     }
 
     const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
-    const { version } = await fetchLatestBaileysVersion();
+    const version = await obterVersaoWhatsAppCompativel();
 
     sock = makeWASocket({
       version,
@@ -2102,10 +2155,13 @@ export async function iniciarWhatsAppBot() {
 
       if (connection === "close") {
         const statusCode = (lastDisconnect?.error as any)?.output?.statusCode;
+        const reasonMsg = (lastDisconnect?.error as any)?.message || "sem detalhes";
         const isLoggedOut = statusCode === DisconnectReason.loggedOut;
+        const isRestartRequired = statusCode === DisconnectReason.restartRequired;
         connectionStatus = "DESCONECTADO";
         currentQr = null;
         isConnecting = false;
+        console.warn(`[BOT] Conexão WhatsApp fechada (status=${statusCode ?? "desconhecido"}, motivo="${reasonMsg}", loggedOut=${isLoggedOut})`);
 
         if (isLoggedOut) {
           console.log("[BOT] Sessão desconectada/expirada no WhatsApp. Limpando credenciais antigas para novo QR Code...");
@@ -2116,7 +2172,7 @@ export async function iniciarWhatsAppBot() {
           }
           setTimeout(() => iniciarWhatsAppBot(), 1500);
         } else {
-          setTimeout(() => iniciarWhatsAppBot(), 5000);
+          setTimeout(() => iniciarWhatsAppBot(), isRestartRequired ? 1000 : 5000);
         }
       } else if (connection === "open") {
         connectionStatus = "CONECTADO";
@@ -2254,7 +2310,7 @@ export async function iniciarWhatsAppBot() {
               : rawTimestamp
           );
           const timestampMsg = Number.isFinite(timestampSegundos) && timestampSegundos > 0 ? timestampSegundos * 1000 : Date.now();
-          const ehMensagemAntiga = Boolean(timestampMsg && Date.now() - timestampMsg > 90000);
+          const ehMensagemAntiga = Boolean(timestampMsg && Date.now() - timestampMsg > 300000);
 
           // 1. DETECÇÃO INTELIGENTE DE INTERVENÇÃO HUMANA (Mensagem enviada pela própria barbearia)
           if (msg.key.fromMe) {
@@ -2320,7 +2376,7 @@ export async function iniciarWhatsAppBot() {
               textoLimpoAtendente === "#ativar" ||
               textoLimpoAtendente === "#reativar"
             ) {
-              removerPausaAtendimentoHumano(remoteJid);
+              removerPausaAtendimentoHumano(remoteJid, telContato);
               console.log(`[COMANDO /IA] Elaine.IA retomada manualmente para ${remoteJid}!`);
               continue;
             }
@@ -2393,8 +2449,9 @@ export async function iniciarWhatsAppBot() {
             msg.key?.id
           );
 
-          // Se for mensagem antiga (> 90 segundos), NÃO dispara resposta da IA, mas ela já está salva no histórico!
+          // Se for mensagem antiga (> 5 minutos), NÃO dispara resposta da IA, mas ela já está salva no histórico!
           if (ehMensagemAntiga) {
+            console.log(`[BOT HISTÓRICO IGNORADO] Mensagem antiga (${Math.round((Date.now() - timestampMsg) / 1000)}s) de ${remoteJid} ignorada para evitar resposta retroativa.`);
             continue;
           }
 
